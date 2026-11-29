@@ -163,6 +163,9 @@ descritos abaixo com o resultado observado.
   prefixo**. O access group liga a key aos servidores declarados no catálogo; a lista de
   tools é o que tira a escrita de quem é só-leitura. Nome com prefixo não dá erro: zera as
   tools do servidor em silêncio. O gerador tem teste para isso.
+- **Atualizado na seção 8:** grupos por capacidade (`leitura_<dominio>`, `escrita_<dominio>`)
+  e escrita num servidor próprio. A linha "só `mcp_access_groups` → todas" deixou de ser
+  um risco de escrita.
 
 ### 4. O gateway repassa `prompts/get`?
 
@@ -221,3 +224,86 @@ rodando fora do repositório), o Claude Code listou exatamente as 5 tools da key
 `claude-code` (sem `loja-criar_pedido`) e respondeu às perguntas do README: 72 pets
 disponíveis, 1 vendido, e o nome do `user2` vazio no cadastro público (o registro da
 Petstore hoje é `{"id":2,"username":"user2","userStatus":0}`).
+
+## 8. Endurecimento depois do spike (limitações 1, 3 e 5 do README)
+
+### 8.1 O LiteLLM tem opção nativa para algum dos dois problemas?
+
+Busca no código instalado em `ghcr.io/berriai/litellm:v1.110.4`:
+
+- **Anotações:** `proxy/mcp_server/openapi_to_mcp_generator.py` não preenche
+  `annotations`, e nenhum arquivo do pacote cita `readOnlyHint` ou algum override de
+  tool. Não há como anotar as tools de nível 0 por configuração.
+- **Headers `x-mcp-*`:** `proxy/mcp_server/utils.py` e `mcp_server_manager.py` aceitam três
+  formas, todas com precedência sobre o `auth_value` do servidor:
+  `x-mcp-<servidor>-<header>`, `x-mcp-<access_group>-<header>` e o global obsoleto
+  `x-mcp-auth`. Não achei configuração que desligue isso. Os headers de escopo
+  `x-mcp-servers` e `x-mcp-access-groups` usam o mesmo prefixo.
+
+### 8.2 Borda que remove `x-mcp-*` (ingress, Caddy 2.10.2)
+
+`ingress/Caddyfile`: `reverse_proxy mcp-gateway:4000 { header_up -X-Mcp-* }`. O gateway
+perdeu a porta publicada, e o ingress ficou com a 4000. Teste com a key `assistente`,
+chamando `loja-meu_perfil` com cada header forjado (`Bearer forjado`):
+
+| Header do cliente | Direto no gateway (de dentro do compose) | Pelo ingress |
+|---|---|---|
+| `x-mcp-loja-authorization` | **401**, com `http://domain-adapters:8000/loja/mcp` na mensagem | funciona normalmente |
+| `X-MCP-LOJA-AUTHORIZATION` | **401** (mesma coisa) | funciona |
+| `x-mcp-auth` (global) | **401** | funciona |
+| `x-mcp-leitura_loja-authorization` (grupo) | **401** | funciona |
+| `x_mcp_loja_authorization` (underscore) | funciona (o LiteLLM não reconhece) | funciona |
+
+O `make smoke` repete as três primeiras pelo ingress.
+
+**Latência da borda** (`make bench`, n=150 a 200, sem upstream): o hop do gateway medido
+nesta máquina variou entre rodadas, de +93 a +138 ms no p50, e o acesso direto ao
+adaptador variou de 2,3 a 4,3 ms. O ingress acrescentou de **-2 a +10 ms** no p50 sobre o
+gateway, dentro do ruído. Um A/B com as keys `assistente` (3 grupos, 3 servidores) e `lucy`
+(2 grupos, 2 servidores) deu +94,8 contra +92,5 ms, então o número de grupos não pesa.
+
+### 8.3 Escrita isolada por estrutura (melhores práticas de privilégio mínimo)
+
+Mudanças:
+- **Adaptador:** `/loja/mcp`, só leitura e o prompt; `/loja_escrita/mcp`, só `criar_pedido`.
+- **Gateway:** servidores `loja` e `loja_escrita`, com `allowed_tools` disjuntos.
+- **Grupos por capacidade:** `leitura_catalogo`, `leitura_loja` e `escrita_loja`. O prefixo
+  evita colisão com nomes de servidor, porque os dois aparecem em `/<nome>/mcp`. Incluir um
+  consumidor agora não muda `config.yaml`.
+- **Key:** grupos + `mcp_tool_permissions`, como defesa em profundidade.
+- **Auditoria:** `scripts/auditar_keys.py` compara `/key/list` com o plano.
+
+Testado no LiteLLM real, chamando `loja_escrita-criar_pedido` com o pet 276, que está
+vendido. O adaptador recusa antes de gravar, então nenhum pedido foi criado:
+
+| Key | `tools/list` em `/mcp/` | `loja_escrita-criar_pedido` | `loja-criar_pedido` |
+|---|---|---|---|
+| `assistente` (plano) | 6 tools, com `loja_escrita-criar_pedido` | chega ao adaptador ("pet 276 não está disponível (sold)") | "Tool 'criar_pedido' not found" |
+| `lucy` (plano) | 5 tools, sem escrita | "User not allowed to call this tool." | "not found" |
+| **feita à mão só com `[leitura_catalogo, leitura_loja]`**, sem `mcp_tool_permissions` | 5 tools, sem escrita | "User not allowed to call this tool." | "not found" |
+| feita à mão só com `[escrita_loja]` | só `loja_escrita-criar_pedido` | chega ao adaptador | — |
+| `lucy` em `/escrita_loja/mcp` ou `/loja_escrita/mcp` | **HTTP 403** "The key is not allowed to access the requested MCP servers" | — | — |
+
+A terceira linha era o risco da seção 3, em que só o grupo dava todas as tools; agora a
+key não alcança escrita. Uma key feita à mão com `mcp_servers: [loja_escrita]` ainda
+alcançaria, porque o admin pode conceder servidores direto. Para isso existe a auditoria,
+que a reprova ("fora do plano", e "servidores/toolsets concedidos direto" se o alias for
+do plano), e o smoke testa isso.
+
+### 8.4 Política de tools para o nível 0
+
+O gerador emite `gateway/politica_de_tools.yaml` (nome prefixado → `leitura|escrita`).
+O agente roda a tool direto só se alguma fonte, anotação ou política, disser leitura e
+nenhuma disser escrita.
+
+Com a Groq (`openai/gpt-oss-120b`), "Quantos pets estão vendidos?" antes parava pedindo
+confirmação para `catalogo-consultar_estoque`. Agora:
+1. o agente chamou `consultar_estoque`, que falhou com o 500 da Petstore;
+2. chamou `listar_pets_por_status(sold)`;
+3. respondeu "32".
+
+"Compre 1 unidade do pet 276" continuou exigindo confirmação.
+
+**Proposta de correção upstream, não aberta:** no gerador OpenAPI do LiteLLM, preencher
+`readOnlyHint=true` e `idempotentHint=true` para GET/HEAD, e `idempotentHint=true` para
+PUT/DELETE. Com isso, a política gerada pelo catálogo deixaria de ser necessária no nível 0.

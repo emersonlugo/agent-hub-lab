@@ -11,3 +11,13 @@
 - [x] 9. Integração com Claude Code
 - [x] 10. README
 - [x] 11. Varredura de segredos + repositório privado no GitHub
+
+## Endurecimento (pós-PoC)
+
+- [x] Borda (Caddy) que remove headers `x-mcp-*`; gateway sem porta publicada
+- [x] Escrita isolada: endpoint, servidor e access group próprios; grupos por capacidade
+- [x] Auditoria de keys contra o plano (`make audit`, também no smoke)
+- [x] Política de tools gerada do catálogo para o nível 0, usada pelo agente
+- [ ] Identidade via IdP real (JWT/JWKS)
+- [ ] Idempotência persistente (Postgres)
+- [ ] Investigar a latência do gateway

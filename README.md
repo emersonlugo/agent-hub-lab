@@ -25,7 +25,7 @@ Pesquisa, evidências do spike e números de latência estão em [`docs/FINDINGS
 |---|---|
 | **Agente** | Um programa que usa um LLM para decidir quais ações tomar, em loop, até responder. Exemplos: `agent/assistente.py`, o Claude Code. |
 | **MCP** (Model Context Protocol) | O protocolo aberto pelo qual o agente descobre e chama tools (`tools/list`, `tools/call`), lê prompts e resources. Aqui roda sobre Streamable HTTP. |
-| **MCP server** | Quem **expõe** tools. Os servidores deste lab são o `catalogo` (gerado da OpenAPI pelo gateway) e o `loja` (no `domain-adapters`). O gateway também é um MCP server para os agentes. |
+| **MCP server** | Quem **expõe** tools. Os servidores deste lab são o `catalogo` (gerado da OpenAPI pelo gateway) e o `loja` e o `loja_escrita` (leitura e escrita do domínio loja, no `domain-adapters`). O gateway também é um MCP server para os agentes. |
 | **MCP client** | Quem **consome** tools, falando MCP com um server. O agente embute um MCP client; o gateway é MCP client dos servidores de domínio. |
 
 ### Fluxo
@@ -35,22 +35,40 @@ Pesquisa, evidências do spike e números de latência estão em [`docs/FINDINGS
   └─ MCP client ──────────────────────────────┐  x-litellm-api-key  → quem chama (consumidor)
                                               │  x-customer-token   → de quem é o dado (cliente)
                                               ▼
+                     ingress (Caddy, única porta publicada: 4000) — remove headers x-mcp-*
+                                              ▼
                      ┌──────────────── mcp-gateway (LiteLLM v1.110.4) ────────────────┐
-                     │ autentica a key · aplica permissões por key/tool · prefixa as  │
-                     │ tools (<servidor>-<tool>) · repassa só os headers permitidos   │
+                     │ autentica a key · grupos por capacidade + permissões por tool  │
+                     │ prefixa as tools (<servidor>-<tool>) · repassa só os headers   │
+                     │ permitidos                                                     │
                      └───────┬───────────────────────────────────────────┬────────────┘
            nível 0 (spec_path)│                                           │ nível 1 (url + token de serviço
                               ▼                                           ▼          + x-customer-token)
         Petstore pública (API REST)                      domain-adapters (Starlette, sem porta publicada)
-        catalogo-listar_pets_por_status                  /loja/mcp → loja-resumo_da_loja
-        catalogo-buscar_pet_por_id                                   loja-meu_perfil
-        catalogo-consultar_estoque                                   loja-criar_pedido
+        catalogo-listar_pets_por_status                  /loja/mcp         → loja-resumo_da_loja
+        catalogo-buscar_pet_por_id                                           loja-meu_perfil
+        catalogo-consultar_estoque                       /loja_escrita/mcp → loja_escrita-criar_pedido
                                                                      └──► Petstore pública
 
-  catalog/*.yaml ──(catalog_tools/generate_gateway_config.py)──► gateway/config.yaml + keys.plan.yaml
-                                                                          │
-                                         scripts/bootstrap_keys.py ◄──────┘ (virtual keys por consumidor)
+  catalog/*.yaml ──(catalog_tools/generate_gateway_config.py)──► gateway/config.yaml
+                                                               + gateway/keys.plan.yaml ──► scripts/bootstrap_keys.py
+                                                               + gateway/politica_de_tools.yaml ──► agentes
 ```
+
+### Privilégio mínimo, em camadas
+
+Leitura e escrita ficam separadas em todas as camadas, para que nenhuma configuração
+isolada dê escrita a quem só tem leitura:
+
+| Camada | Como separa |
+|---|---|
+| Adaptador | Endpoints diferentes: `/loja/mcp` só tem leitura; `/loja_escrita/mcp` só tem escrita. |
+| Gateway: servidores | Cada domínio vira até dois servidores, `<dominio>` e `<dominio>_escrita`, cada um com o seu `allowed_tools`. |
+| Gateway: access groups | Grupos são **capacidades** (`leitura_<dominio>`, `escrita_<dominio>`), não consumidores. Uma key só com grupos de leitura não enxerga escrita, mesmo sem `mcp_tool_permissions`. |
+| Key | `mcp_tool_permissions` restringe tool a tool, por cima dos grupos. |
+| Auditoria | `make audit` compara as keys do gateway com `keys.plan.yaml` e aponta key feita à mão, grupo ou tool a mais e servidor concedido direto. Roda no `make smoke`. |
+| Borda | O ingress remove `x-mcp-*`, com que o cliente poderia sobrescrever a credencial que o gateway manda ao adaptador. |
+| Agente | Escrita só com confirmação (anotação MCP + `politica_de_tools.yaml`). |
 
 ### Níveis de integração de um domínio
 
@@ -79,7 +97,7 @@ cp .env.example .env
 #   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 make install      # cria o .venv (Python 3.12) com as dependências travadas no uv.lock
 make test         # testes offline: Petstore falsa, rede externa bloqueada
-make up           # gera a config a partir do catálogo e sobe postgres, gateway e adaptadores
+make up           # gera a config a partir do catálogo e sobe postgres, gateway, adaptadores e ingress
 make keys         # cria as virtual keys dos consumidores em .keys/ (fora do git)
 make smoke        # teste ponta a ponta contra o gateway real
 ```
@@ -89,12 +107,13 @@ make smoke        # teste ponta a ponta contra o gateway real
 | `make install` | `uv sync` |
 | `make lint` | lint da spec curada e checagem de que `gateway/` está em dia com `catalog/` |
 | `make test` | `pytest`, totalmente offline |
-| `make generate` | compila `catalog/` para `gateway/config.yaml` e `gateway/keys.plan.yaml` |
+| `make generate` | compila `catalog/` para `gateway/config.yaml`, `gateway/keys.plan.yaml` e `gateway/politica_de_tools.yaml` |
 | `make up` | `generate` + `docker compose up`, reiniciando o gateway para ele ler a config nova |
 | `make keys` | `scripts/bootstrap_keys.py`: (re)cria uma key por consumidor |
+| `make audit` | `scripts/auditar_keys.py`: keys do gateway vs `keys.plan.yaml`; falha se divergirem |
 | `make smoke` | `scripts/smoke_test.py` |
 | `make claude-code` | `scripts/setup_claude_code.sh` |
-| `make bench` | latência `tools/call` direto vs via gateway, de dentro da rede do compose |
+| `make bench` | latência `tools/call` direto vs via gateway vs via ingress, de dentro da rede do compose |
 | `make down` | derruba o compose |
 
 ## Usando pelo Claude Code
@@ -106,8 +125,8 @@ make claude-code
 ```
 
 O script faz três coisas:
-1. (re)cria a key do consumidor `claude-code`, com leitura em `catalogo` e `loja` e sem
-   `criar_pedido`;
+1. (re)cria a key do consumidor `claude-code`, com os grupos `leitura_catalogo` e
+   `leitura_loja` e sem o servidor `loja_escrita`;
 2. emite um token de cliente para `CUSTOMER_SUB` (padrão `user2`), válido por 7 dias;
 3. roda `claude mcp add --transport http -s user agent-hub http://localhost:4000/mcp/` com os
    headers `x-litellm-api-key` e `x-customer-token`.
@@ -147,8 +166,12 @@ Preencha `LLM_BASE_URL`, `LLM_API_KEY` e `LLM_MODEL` no `.env` (validado com a G
 ```
 
 - **Sem allow-list de nomes:** o agente usa o que `tools/list` devolve.
-- **Política por anotação:** tool sem `read_only_hint` verdadeiro só roda com confirmação
-  no terminal. Fora de um terminal, a resposta é sempre "não".
+- **Política por anotação e catálogo:** a tool roda direto só se alguma fonte disser
+  leitura e nenhuma disser escrita. As fontes são a anotação MCP (`read_only_hint`) e
+  `gateway/politica_de_tools.yaml`, gerada do catálogo, que cobre o nível 0, cujas tools
+  chegam sem anotação. Nos outros casos (escrita, fontes em desacordo, tool desconhecida),
+  pede confirmação no terminal. Fora de um terminal, a resposta é sempre "não". Outro
+  arquivo de política pode ser passado em `POLITICA_DE_TOOLS`.
 - **Orçamento de passos:** `--max-passos`, padrão 6.
 - **Proveniência:** número da resposta que não aparece em nenhum resultado de tool nem na
   pergunta vira `ALERTA`.
@@ -167,16 +190,19 @@ Preencha `LLM_BASE_URL`, `LLM_API_KEY` e `LLM_MODEL` no `.env` (validado com a G
 3. Rode `make lint && make generate && make up`.
 
 **Nível 1 (adaptador):**
-1. Crie `domain_adapters/<dominio>/server.py` com uma função que devolve um `MCPServer`.
+1. Crie `domain_adapters/<dominio>/server.py` com uma função que devolve o `MCPServer` de
+   leitura e, se houver escrita, outra que devolve o de escrita, como em `loja/server.py`.
    Use `common/identity.py` para o cliente, `common/idempotency.py` para escritas e
    `common/upstream.py` para a API de origem. Anote cada tool com `ToolAnnotations`.
-2. Registre o domínio no dicionário `dominios` de `domain_adapters/app.py`. Isso monta
-   `/<dominio>/mcp` automaticamente.
+2. Registre os servidores no dicionário `dominios` de `domain_adapters/app.py`, com as chaves
+   `<dominio>` e `<dominio>_escrita`. Isso monta `/<dominio>/mcp` e `/<dominio>_escrita/mcp`.
 3. Crie `catalog/domains/<dominio>.yaml` com `level: 1`,
    `endpoint: http://domain-adapters:8000/<dominio>/mcp`,
-   `identity: customer-token-required`,
+   `writeEndpoint: http://domain-adapters:8000/<dominio>_escrita/mcp` (obrigatório se houver
+   tool de escrita, e diferente de `endpoint`), `identity: customer-token-required`,
    `auth: {type: bearer_token, secretEnv: ADAPTERS_SERVICE_TOKEN}` e
-   `tools: [{name, access: read|write}]`.
+   `tools: [{name, access: read|write}]`. O gerador cria os servidores `<dominio>` e
+   `<dominio>_escrita` e os grupos `leitura_<dominio>` e `escrita_<dominio>`.
 4. Escreva testes em `tests/` e rode `make test && make up`.
 
 ## Como adicionar um consumidor
@@ -184,19 +210,22 @@ Preencha `LLM_BASE_URL`, `LLM_API_KEY` e `LLM_MODEL` no `.env` (validado com a G
 1. Crie `catalog/consumers/<nome>.yaml` com `kind: Consumer` e
    `spec.domains: [{name, access: read|write, approvedBy}]`. Use `lucy.yaml` de modelo.
 2. Rode `make generate`. Se faltar `approvedBy` ou o domínio não existir, o gerador falha
-   com mensagem clara. Com `access: read`, o consumidor não recebe as tools de escrita do
-   domínio.
-3. Rode `make up && make keys`. A key aparece em `.keys/<nome>.key`.
+   com mensagem clara. Com `access: read`, o consumidor recebe só o grupo `leitura_<dominio>`;
+   com `access: write`, também `escrita_<dominio>`.
+3. Rode `make keys`, ou só a nova com `.venv/bin/python -m scripts.bootstrap_keys --only <nome>`.
+   A key aparece em `.keys/<nome>.key`. Como os grupos são capacidades,
+   incluir um consumidor **não muda** `gateway/config.yaml` nem exige reiniciar o gateway.
 
 ## Estrutura
 
 ```
 catalog/            manifestos (fonte da verdade) e a spec curada do nível 0
 catalog_tools/      lint da spec (gate de CI) e gerador da config do gateway
-gateway/            GERADO: config.yaml (LiteLLM) e keys.plan.yaml; não edite
-domain_adapters/    nível 1: app Starlette com um mount /<dominio>/mcp por domínio
+gateway/            GERADO: config.yaml (LiteLLM), keys.plan.yaml e politica_de_tools.yaml; não edite
+ingress/            Caddyfile da borda (remove headers x-mcp-* antes do gateway)
+domain_adapters/    nível 1: app Starlette com um mount /<servidor>/mcp por servidor (leitura e escrita)
 agent/              agente de exemplo e helper de conexão MCP com headers
-scripts/            bootstrap de keys, token de cliente, smoke test, benchmark, setup do Claude Code
+scripts/            bootstrap e auditoria de keys, token de cliente, smoke test, benchmark, setup do Claude Code
 tests/              pytest offline (Petstore falsa via httpx.MockTransport)
 docs/FINDINGS.md    pesquisa, respostas do spike com evidência e versões testadas
 ```
@@ -206,23 +235,32 @@ docs/FINDINGS.md    pesquisa, respostas do spike com evidência e versões testa
 Todas estão medidas ou reproduzidas no container; os detalhes estão em `docs/FINDINGS.md`.
 
 1. **Tools de nível 0 não têm `annotations`.** O LiteLLM v1.110.4 não anota tools geradas de
-   OpenAPI, nem como `read_only_hint`. Consequência: o agente de exemplo, que segue só a
-   anotação, pede confirmação até para os GETs do catálogo. É uma escolha conservadora e
-   deliberada (tem teste). O Claude Code usa o próprio sistema de permissões e não é afetado.
+   OpenAPI (o gerador dele não tem esse campo, e não há configuração por tool).
+   **Mitigado:** o catálogo gera `gateway/politica_de_tools.yaml`. Como o lint garante que o
+   nível 0 é só GET, as tools dele saem como `leitura`, e o agente as roda sem confirmação.
+   **Resta:** todo agente precisa ler esse arquivo, porque a informação não viaja no
+   protocolo. A correção de verdade seria o LiteLLM preencher `readOnlyHint` em GET, uma
+   proposta de PR registrada no FINDINGS e não aberta. O Claude Code usa o próprio sistema
+   de permissões e não é afetado.
 2. **`summary` vence `description`.** Na conversão de OpenAPI, o LiteLLM usa `summary` como
    descrição da tool. **Contorno:** o lint proíbe `summary` na spec curada.
-3. **O cliente consegue mandar headers para qualquer servidor permitido** via
-   `x-mcp-<servidor>-<header>`, inclusive `authorization`, que **substitui** o token de
-   serviço configurado. Não há escalada, porque o cliente não conhece o token e o adaptador
-   recusa com 401. Mas a mensagem de erro devolvida ao cliente **expõe a URL interna** do
-   adaptador. Mitigações possíveis, não implementadas: um proxy na frente do gateway que
-   descarte `x-mcp-*`, ou pedir correção upstream.
-4. **Latência do gateway:** ~80 ms no p50 e ~100 ms no p95 por `tools/call`, medidos sem
-   upstream dentro do compose. Não houve tuning.
-5. **Access group sozinho libera todas as tools.** A restrição de escrita depende de
-   `mcp_tool_permissions` na key, e nomes **com prefixo** nessa lista zeram as tools do
-   servidor sem dar erro. **Contorno:** keys só via `make keys`, a partir do plano gerado, com
-   teste no gerador.
+3. **O LiteLLM deixa o cliente sobrescrever a credencial do servidor** com
+   `x-mcp-<servidor>-authorization`, `x-mcp-<grupo>-authorization` ou o global `x-mcp-auth`.
+   O efeito seria um 401 do adaptador, com a URL interna dele na mensagem de erro.
+   **Mitigado:** o ingress (Caddy) é a única porta publicada e remove todo header `x-mcp-*`
+   antes do gateway; o smoke prova isso. **Resta:** dentro da rede do compose, o gateway
+   ainda é alcançável sem passar pela borda. Em produção, uma regra de rede deve permitir só
+   ingress → gateway. Os headers `x-mcp-servers` e `x-mcp-access-groups` também caem; escolha
+   servidores pelo caminho (`/<servidor>/mcp`).
+4. **Latência do gateway:** de ~80 a ~140 ms no p50 por `tools/call`, conforme a carga da
+   máquina, medidos sem upstream dentro do compose. Não houve tuning. O ingress acrescenta
+   de 0 a 10 ms, dentro do ruído.
+5. **Escrita isolada por estrutura.** O access group sozinho liberava todas as tools do
+   servidor. **Resolvido:** a escrita fica em servidor, endpoint e grupo próprios, e uma key
+   só com grupos de leitura não alcança escrita (tem teste no smoke). **Resta:** um admin
+   ainda pode conceder `mcp_servers` ou o grupo de escrita direto numa key pela UI;
+   `make audit` aponta isso. Nomes **com prefixo** em `mcp_tool_permissions` continuam zerando
+   as tools do servidor sem erro; o gerador nunca os emite.
 6. **Petstore pública é um sandbox compartilhado.** Os dados mudam a qualquer momento. Hoje
    `user1` não existe e `user2` está **sem nome**, então "qual é o meu nome" responde que o
    nome não está informado. Troque `CUSTOMER_SUB` (por exemplo, `theUser`) se o `user2` sumir.
@@ -235,11 +273,12 @@ Todas estão medidas ou reproduzidas no container; os detalhes estão em `docs/F
    do IdP/BFF. O segredo HMAC é compartilhado; em produção, seria assinatura assimétrica
    (JWT/JWKS).
 9. **O gateway só lê a config na partida.** `make up` reinicia o gateway depois de gerar.
-10. **O prompt `loja-atendimento_loja` cita tools sem prefixo** (`meu_perfil`); o agente as vê
-    como `loja-meu_perfil`.
-11. **O agente foi validado com um único LLM real** (Groq, `openai/gpt-oss-120b`). Com esse
-    modelo, a política conservadora pesa: para contar pets, ele prefere as tools de nível 0
-    (`catalogo-*`, sem anotação), que pedem confirmação. Em tools sem parâmetros, ele às vezes
-    manda argumentos espúrios (`{"": {}}`), que o adaptador ignora.
+10. **O prompt `loja-atendimento_loja` cita tools sem prefixo** (`meu_perfil`, `criar_pedido`);
+    o agente as vê como `loja-meu_perfil` e `loja_escrita-criar_pedido`.
+11. **O agente foi validado com um único LLM real** (Groq, `openai/gpt-oss-120b`). Ele prefere
+    as tools de nível 0 para contar pets, que agora rodam sem confirmação. Em tools sem
+    parâmetros, às vezes manda argumentos espúrios (`{"": {}}`), que o adaptador ignora.
+    Quando ele **conta** itens de uma lista ("32 vendidos"), a checagem de proveniência gera
+    falso positivo, porque o número não aparece literalmente no resultado.
 12. **Mac Intel:** o `cryptography>=49` não publica wheel para macOS x86_64. O `pyproject.toml`
     restringe a versão `<49` só nessa plataforma.
