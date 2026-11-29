@@ -17,6 +17,10 @@ test:
 test-integracao: env
 	docker compose --profile testes run --rm --build testes-integracao
 
+# examples dos manifestos contra a Petstore pública (rede; fora do `make test`)
+contract:
+	$(PY) -m scripts.contrato
+
 generate:
 	$(PY) -m catalog_tools.generate_gateway_config
 
