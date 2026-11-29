@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# Registra o Agent Hub no Claude Code como servidor MCP HTTP.
+# Registra o Agent Hub no Claude Code como servidor MCP HTTP, com headersHelper.
 #
 # 1. (re)cria a virtual key do consumidor `claude-code` (leitura em catalogo e loja);
-# 2. emite um token de cliente para $CUSTOMER_SUB (padrão user2), válido por 7 dias;
-# 3. roda `claude mcp add --transport http` apontando para $GATEWAY_URL/mcp/ com os dois headers.
+# 2. faz login do cliente no IdP, se ainda não houver sessão que renove:
+#    device flow no navegador (padrão) ou, SÓ NO LAB, LOGIN=senha com a senha do .env;
+# 3. roda `claude mcp add-json` apontando para $GATEWAY_URL/mcp/ com
+#    headersHelper = scripts/claude_code_headers.sh. Key e token NÃO ficam no
+#    ~/.claude.json: o helper os entrega a cada conexão.
 #
 # Variáveis opcionais: MCP_NAME (padrão agent-hub), MCP_SCOPE (padrão user: vale em
-# qualquer pasta), TOKEN_TTL (segundos).
+# qualquer pasta), LOGIN (dispositivo|senha), CUSTOMER_SUB (usuário para LOGIN=senha).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+RAIZ="$(pwd)"
 PY=.venv/bin/python
 NOME="${MCP_NAME:-agent-hub}"
 ESCOPO="${MCP_SCOPE:-user}"
+HELPER="$RAIZ/scripts/claude_code_headers.sh"
 
 command -v claude >/dev/null || { echo "ERRO: Claude Code (comando 'claude') não encontrado no PATH"; exit 1; }
 [ -f .env ] || { echo "ERRO: crie o .env a partir do .env.example"; exit 1; }
@@ -21,15 +26,14 @@ GATEWAY="${GATEWAY_URL:-http://localhost:4000}"
 curl -sf "$GATEWAY/health/liveliness" >/dev/null || { echo "ERRO: gateway fora do ar em $GATEWAY; rode 'make up'"; exit 1; }
 
 $PY -m scripts.bootstrap_keys --only claude-code
-KEY="$(cat .keys/claude-code.key)"
-TOKEN="$($PY -m scripts.make_customer_token --sub "${CUSTOMER_SUB:-user2}" --ttl "${TOKEN_TTL:-604800}")"
+$PY -m scripts.login --perfil claude-code --metodo "${LOGIN:-dispositivo}" --se-preciso
+"$HELPER" >/dev/null || { echo "ERRO: o headersHelper falhou; veja a mensagem acima"; exit 1; }
 
+CONFIG="$($PY -c 'import json,sys; print(json.dumps({"type": "http", "url": sys.argv[1], "headersHelper": sys.argv[2]}))' "$GATEWAY/mcp/" "$HELPER")"
 claude mcp remove "$NOME" -s "$ESCOPO" >/dev/null 2>&1 || true
-claude mcp add --transport http -s "$ESCOPO" "$NOME" "$GATEWAY/mcp/" \
-  --header "x-litellm-api-key: Bearer $KEY" \
-  --header "x-customer-token: $TOKEN"
+claude mcp add-json -s "$ESCOPO" "$NOME" "$CONFIG"
 
 echo
-echo "Pronto: servidor MCP '$NOME' registrado no escopo '$ESCOPO' para o cliente ${CUSTOMER_SUB:-user2}."
-echo "Abra uma sessão nova do Claude Code e pergunte, por exemplo: \"liste os pets disponíveis\"."
+echo "Pronto: servidor MCP '$NOME' registrado no escopo '$ESCOPO' com headersHelper ($HELPER)."
+echo "Abra uma sessão nova do Claude Code e pergunte, por exemplo: \"qual é o meu nome no cadastro?\"."
 echo "Para conferir: claude mcp get $NOME"

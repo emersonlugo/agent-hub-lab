@@ -17,7 +17,7 @@ import sys
 import time
 
 from agent.conexao import conectar, headers_do_hub
-from domain_adapters.common.identity import emitir_token
+from scripts._idp import token_por_senha
 
 ADAPTADOR = os.environ.get("ADAPTER_URL", "http://domain-adapters:8000/loja/mcp")
 GATEWAY = os.environ.get("GATEWAY_MCP_URL", "http://mcp-gateway:4000/mcp/")
@@ -43,11 +43,11 @@ async def medir(url: str, headers: dict[str, str], tool: str, args: dict, n: int
 
 
 async def main() -> int:
-    segredo = os.environ["IDENTITY_HMAC_SECRET"]
     servico = {"authorization": f"Bearer {os.environ['ADAPTERS_SERVICE_TOKEN']}"}
     key = os.environ["GATEWAY_KEY"]
-    sub = os.environ.get("CUSTOMER_SUB", "user2")
-    invalido, valido = "token-invalido", emitir_token(sub, segredo, ttl_segundos=3600)
+    usuario = os.environ.get("CUSTOMER_SUB", "theUser")
+    # o token do cliente de automação vale 5 min: sobra para o benchmark inteiro
+    invalido, valido = "token-invalido", token_por_senha(usuario)["access_token"]
     n_rapido, n_real = int(os.environ.get("BENCH_N", "200")), int(os.environ.get("BENCH_N_REAL", "30"))
 
     cenarios = [

@@ -1,7 +1,7 @@
 PY := .venv/bin/python
 SPEC := catalog/catalogo/openapi.curated.yaml
 
-.PHONY: install lint test test-integracao generate up keys audit smoke claude-code bench down env
+.PHONY: install lint test test-integracao generate up keys audit login smoke claude-code bench down env
 
 install:
 	uv sync
@@ -36,6 +36,10 @@ keys: env
 audit: env
 	$(PY) -m scripts.auditar_keys
 
+# login do cliente no IdP (device flow); LOGIN=senha só no laboratório
+login: env
+	$(PY) -m scripts.login --perfil $(or $(PERFIL),assistente) --metodo $(or $(LOGIN),dispositivo)
+
 smoke: env
 	$(PY) -m scripts.smoke_test
 
@@ -44,8 +48,9 @@ claude-code: env
 
 # latência de tools/call direto no adaptador vs via gateway, de dentro da rede do compose
 bench: env
-	docker compose run --rm --no-deps --build \
+	set -a; . ./.env; set +a; docker compose run --rm --no-deps --build \
 		-e GATEWAY_KEY="$$(cat .keys/assistente.key)" \
+		-e IDP_URL=http://keycloak:8080 -e KC_AUTOMACAO_CLIENT_SECRET -e LAB_PASSWORD_THEUSER -e CUSTOMER_SUB \
 		domain-adapters python -m scripts.bench_latencia
 
 down:

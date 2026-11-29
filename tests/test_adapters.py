@@ -13,12 +13,11 @@ import uvicorn
 from agent.conexao import conectar
 from catalog_tools.lint_curated_spec import _e_identidade
 from domain_adapters.app import Config, criar_app
-from domain_adapters.common.identity import emitir_token
-
+from .idp_falso import IdPFalso, nova_chave
 from .petstore_falso import PetstoreFalsa
 
 TOKEN_SERVICO = "token-de-servico-de-teste"
-SEGREDO = "segredo-hmac-de-teste"
+IDP = IdPFalso()  # no módulo: os parâmetros dos testes emitem tokens na coleta
 
 
 @pytest.fixture(scope="module")
@@ -27,12 +26,17 @@ def petstore() -> PetstoreFalsa:
 
 
 @pytest.fixture(scope="module")
-def adaptador(petstore):
+def idp() -> IdPFalso:
+    return IDP
+
+
+@pytest.fixture(scope="module")
+def adaptador(petstore, idp):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         porta = s.getsockname()[1]
-    config = Config(service_token=TOKEN_SERVICO, identity_secret=SEGREDO, petstore_base_url="http://petstore/api/v3")
-    app = criar_app(config, petstore_transport=petstore.transporte())
+    config = Config(service_token=TOKEN_SERVICO, identidade=idp.config, petstore_base_url="http://petstore/api/v3")
+    app = criar_app(config, petstore_transport=petstore.transporte(), jwks_transport=idp.transporte())
     servidor = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=porta, log_level="warning"))
     thread = threading.Thread(target=servidor.run, daemon=True)
     thread.start()
@@ -101,8 +105,8 @@ async def test_prompt_de_atendimento(adaptador):
 
 
 @pytest.mark.anyio
-async def test_meu_perfil_nao_vaza_campos(adaptador):
-    async with conectar(f"{adaptador}/loja/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
+async def test_meu_perfil_nao_vaza_campos(adaptador, idp):
+    async with conectar(f"{adaptador}/loja/mcp", _headers(idp.emitir("user2"))) as cliente:
         resultado = await cliente.call_tool("meu_perfil", {})
     assert resultado.is_error is False
     assert resultado.structured_content == {"usuario": "user2", "nome": "Ana Souza", "situacao": 1}
@@ -116,11 +120,13 @@ async def test_meu_perfil_nao_vaza_campos(adaptador):
     "token",
     [
         None,
-        emitir_token("user2", "segredo-errado"),
-        emitir_token("user2", SEGREDO, ttl_segundos=-10),
+        IDP.emitir("user2", chave=nova_chave()),
+        IDP.emitir("user2", ttl=-120),
+        IDP.emitir("user2", aud="outro-servico"),
+        IDP.emitir(None),
         "lixo",
     ],
-    ids=["ausente", "assinatura-falsa", "expirado", "malformado"],
+    ids=["ausente", "assinatura-falsa", "expirado", "outra-audiencia", "sem-cadastro-na-loja", "malformado"],
 )
 async def test_meu_perfil_recusa_token_invalido(adaptador, token):
     async with conectar(f"{adaptador}/loja/mcp", _headers(token)) as cliente:
@@ -128,13 +134,13 @@ async def test_meu_perfil_recusa_token_invalido(adaptador, token):
     assert resultado.is_error is True
     # o SDK prefixa com "Error executing tool meu_perfil: "; o motivo real nunca aparece
     assert resultado.content[0].text.endswith("cliente não autenticado")
-    for detalhe in ("expirad", "assinatura", "malformad", "ausente"):
+    for detalhe in ("expirad", "Expired", "assinatura", "Signature", "malformad", "ausente", "Audience", "claim"):
         assert detalhe not in resultado.content[0].text
 
 
 @pytest.mark.anyio
-async def test_resumo_da_loja_compoe_chamadas(adaptador, petstore):
-    async with conectar(f"{adaptador}/loja/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
+async def test_resumo_da_loja_compoe_chamadas(adaptador, petstore, idp):
+    async with conectar(f"{adaptador}/loja/mcp", _headers(idp.emitir("user2"))) as cliente:
         resultado = await cliente.call_tool("resumo_da_loja", {"limite": 1})
     assert resultado.structured_content == {
         "estoque": {"available": 2, "sold": 1},
@@ -143,10 +149,10 @@ async def test_resumo_da_loja_compoe_chamadas(adaptador, petstore):
 
 
 @pytest.mark.anyio
-async def test_criar_pedido_idempotente(adaptador, petstore):
+async def test_criar_pedido_idempotente(adaptador, petstore, idp):
     args = {"pet_id": 1, "quantidade": 2, "idempotency_key": "pedido-teste-0001"}
     pedidos_antes = len(petstore.pedidos)
-    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
+    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(idp.emitir("user2"))) as cliente:
         primeiro = await cliente.call_tool("criar_pedido", args)
         repetido = await cliente.call_tool("criar_pedido", args)
         conflito = await cliente.call_tool("criar_pedido", {**args, "quantidade": 3})
@@ -161,9 +167,9 @@ async def test_criar_pedido_idempotente(adaptador, petstore):
 
 
 @pytest.mark.anyio
-async def test_criar_pedido_recusa_pet_indisponivel_ou_inexistente(adaptador, petstore):
+async def test_criar_pedido_recusa_pet_indisponivel_ou_inexistente(adaptador, petstore, idp):
     pedidos_antes = len(petstore.pedidos)
-    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
+    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(idp.emitir("user2"))) as cliente:
         vendido = await cliente.call_tool("criar_pedido", {"pet_id": 3, "quantidade": 1, "idempotency_key": "pet-vendido-01"})
         inexistente = await cliente.call_tool("criar_pedido", {"pet_id": 999, "quantidade": 1, "idempotency_key": "pet-sumido-01"})
     assert vendido.is_error is True and vendido.content[0].text.endswith("pet 3 não está disponível (sold)")
@@ -172,11 +178,11 @@ async def test_criar_pedido_recusa_pet_indisponivel_ou_inexistente(adaptador, pe
 
 
 @pytest.mark.anyio
-async def test_idempotencia_escopada_por_cliente(adaptador, petstore):
+async def test_idempotencia_escopada_por_cliente(adaptador, petstore, idp):
     args = {"pet_id": 2, "quantidade": 1, "idempotency_key": "chave-compartilhada"}
-    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
+    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(idp.emitir("user2"))) as cliente:
         do_user2 = await cliente.call_tool("criar_pedido", args)
-    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(emitir_token("outro", SEGREDO))) as cliente:
+    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(idp.emitir("outro"))) as cliente:
         do_outro = await cliente.call_tool("criar_pedido", args)
     assert do_outro.structured_content["replay"] is False
     assert do_outro.structured_content["pedido_id"] != do_user2.structured_content["pedido_id"]

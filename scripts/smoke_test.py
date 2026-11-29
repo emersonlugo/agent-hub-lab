@@ -3,7 +3,7 @@
 Conecta como MCP client em /mcp/ e verifica:
 - tools/list traz as tools dos dois domínios, prefixadas;
 - uma tool de nível 0 funciona contra a API pública;
-- meu_perfil funciona com token válido e falha com token inválido;
+- meu_perfil funciona com o JWT do Keycloak e falha com JWT forjado ou de usuário sem cadastro;
 - a key `lucy` não enxerga nem consegue chamar criar_pedido;
 - headers x-mcp-* forjados pelo cliente não chegam ao gateway (ingress);
 - uma key feita à mão só com os grupos de leitura não alcança escrita;
@@ -22,10 +22,12 @@ import socket
 import sys
 
 import httpx
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent.conexao import conectar, headers_do_hub
-from domain_adapters.common.identity import emitir_token
 from scripts._comum import carregar_env, exigir, gateway_url, ler_key
+from scripts._idp import senha_de_teste, token_por_senha
 from scripts.auditar_keys import auditar_gateway
 
 # variantes que o LiteLLM aceita para sobrescrever a credencial do servidor (FINDINGS, item 8)
@@ -51,11 +53,21 @@ def _texto(resultado) -> str:
 
 async def main() -> int:
     carregar_env()
-    exigir("IDENTITY_HMAC_SECRET", "LITELLM_MASTER_KEY")
+    exigir("LITELLM_MASTER_KEY", "KC_AUTOMACAO_CLIENT_SECRET")
     url = f"{gateway_url()}/mcp/"
-    sub = os.environ.get("CUSTOMER_SUB", "user2")
-    token_valido = emitir_token(sub, os.environ["IDENTITY_HMAC_SECRET"], ttl_segundos=600)
-    token_falso = emitir_token(sub, "segredo-que-o-gateway-nao-conhece", ttl_segundos=600)
+    usuario = os.environ.get("CUSTOMER_SUB", "theUser")
+    token_valido = token_por_senha(usuario)["access_token"]
+    claims = jwt.decode(token_valido, options={"verify_signature": False})
+    sub = claims["cliente"]  # o cliente da loja vem do claim, não do usuário do IdP
+    # forjado: mesmos claims e mesmo kid do token real, assinado com outra chave
+    token_falso = jwt.encode(
+        claims,
+        rsa.generate_private_key(public_exponent=65537, key_size=2048),
+        algorithm="RS256",
+        headers={"kid": jwt.get_unverified_header(token_valido)["kid"]},
+    )
+    # usuário válido no IdP, mas sem o atributo da loja: o token não tem o claim `cliente`
+    token_sem_cadastro = token_por_senha("sem-cadastro", senha_de_teste("user2"))["access_token"]
 
     async with conectar(url, headers_do_hub(ler_key("assistente"), token_valido)) as hub:
         nomes = {t.name for t in (await hub.list_tools()).tools}
@@ -87,13 +99,14 @@ async def main() -> int:
             _texto(perfil)[:200],
         )
 
-    async with conectar(url, headers_do_hub(ler_key("assistente"), token_falso)) as hub:
-        perfil = await hub.call_tool("loja-meu_perfil", {})
-        verificar(
-            perfil.is_error and "cliente não autenticado" in _texto(perfil),
-            "nível 1: loja-meu_perfil com token falso falha com erro genérico",
-            _texto(perfil)[:200],
-        )
+    for rotulo, token in (("JWT forjado", token_falso), ("usuário do IdP sem cadastro na loja", token_sem_cadastro)):
+        async with conectar(url, headers_do_hub(ler_key("assistente"), token)) as hub:
+            perfil = await hub.call_tool("loja-meu_perfil", {})
+            verificar(
+                perfil.is_error and _texto(perfil).endswith("cliente não autenticado"),
+                f"nível 1: loja-meu_perfil com {rotulo} falha com erro genérico",
+                _texto(perfil)[:200],
+            )
 
     async with conectar(url, headers_do_hub(ler_key("lucy"), token_valido)) as lucy:
         nomes = {t.name for t in (await lucy.list_tools()).tools}

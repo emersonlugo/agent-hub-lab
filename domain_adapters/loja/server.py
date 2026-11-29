@@ -21,7 +21,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from domain_adapters.common.idempotency import ConflitoDeIdempotencia, EmAndamento, RegistroDeIdempotencia
-from domain_adapters.common.identity import cliente_da_requisicao
+from domain_adapters.common.identity import ValidadorDeToken, cliente_da_requisicao
 from domain_adapters.common.upstream import NaoEncontrado, Upstream
 
 LEITURA = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -38,7 +38,7 @@ INSTRUCOES = (
 )
 
 
-def criar_servidor_loja(upstream: Upstream, segredo_identidade: str) -> MCPServer:
+def criar_servidor_loja(upstream: Upstream, identidade: ValidadorDeToken) -> MCPServer:
     """Só leitura: resumo_da_loja, meu_perfil e o prompt de atendimento."""
     mcp = MCPServer("loja", instructions=INSTRUCOES)
 
@@ -54,7 +54,7 @@ def criar_servidor_loja(upstream: Upstream, segredo_identidade: str) -> MCPServe
         ctx: Context,
         limite: Annotated[int, Field(ge=1, le=20, description="Quantos pets disponíveis listar na amostra.")] = 5,
     ) -> dict[str, Any]:
-        cliente_da_requisicao(ctx, segredo_identidade)
+        await cliente_da_requisicao(ctx, identidade)
         estoque = await upstream.get("/store/inventory")
         disponiveis = await upstream.get("/pet/findByStatus", status="available")
         amostra = [
@@ -72,7 +72,7 @@ def criar_servidor_loja(upstream: Upstream, segredo_identidade: str) -> MCPServe
         annotations=LEITURA,
     )
     async def meu_perfil(ctx: Context) -> dict[str, Any]:
-        cliente = cliente_da_requisicao(ctx, segredo_identidade)
+        cliente = await cliente_da_requisicao(ctx, identidade)
         try:
             usuario = await upstream.get(f"/user/{cliente}")
         except NaoEncontrado:
@@ -98,7 +98,7 @@ def criar_servidor_loja(upstream: Upstream, segredo_identidade: str) -> MCPServe
 
 
 def criar_servidor_loja_escrita(
-    upstream: Upstream, segredo_identidade: str, idempotencia: RegistroDeIdempotencia
+    upstream: Upstream, identidade: ValidadorDeToken, idempotencia: RegistroDeIdempotencia
 ) -> MCPServer:
     """Só escrita: criar_pedido. Exposto num endpoint próprio, para consumidores com access: write."""
     mcp = MCPServer("loja_escrita", instructions=INSTRUCOES)
@@ -127,7 +127,7 @@ def criar_servidor_loja_escrita(
             ),
         ],
     ) -> dict[str, Any]:
-        cliente = cliente_da_requisicao(ctx, segredo_identidade)
+        cliente = await cliente_da_requisicao(ctx, identidade)
 
         async def criar() -> dict[str, Any]:
             # Regra de negócio que a Petstore não aplica: só vende pet disponível.

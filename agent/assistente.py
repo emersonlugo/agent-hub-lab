@@ -220,12 +220,14 @@ async def _main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     exigir("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL")
 
-    token = os.environ.get("AGENT_HUB_CUSTOMER_TOKEN")
-    if not token:  # conveniência do laboratório; em produção o token vem do login do cliente
-        from domain_adapters.common.identity import emitir_token
+    from scripts._idp import ErroDeLogin, token_de_acesso, token_por_senha
 
-        exigir("IDENTITY_HMAC_SECRET")
-        token = emitir_token(os.environ.get("CUSTOMER_SUB", "user2"), os.environ["IDENTITY_HMAC_SECRET"], 3600)
+    token = os.environ.get("AGENT_HUB_CUSTOMER_TOKEN")
+    if not token:
+        try:  # sessão do `make login PERFIL=assistente` (device flow)
+            token = token_de_acesso("assistente")
+        except ErroDeLogin:  # conveniência SÓ DE LAB: senha do usuário de teste do .env
+            token = token_por_senha(os.environ.get("CUSTOMER_SUB", "theUser"))["access_token"]
 
     politica = carregar_politica(Path(os.environ.get("POLITICA_DE_TOOLS", RAIZ / "gateway" / "politica_de_tools.yaml")))
     llm = LLMOpenAI(os.environ["LLM_BASE_URL"], os.environ["LLM_API_KEY"], os.environ["LLM_MODEL"])

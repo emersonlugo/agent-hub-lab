@@ -17,6 +17,39 @@ services:
       timeout: 3s
       retries: 20
 
+  # IdP do laboratório: emite o JWT do cliente (x-customer-token). Modo dev, dados em
+  # memória do container: o realm é reimportado de identity/ a cada recriação.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.1
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?defina no .env}
+      # issuer fixo (o que o host vê); a rede interna busca o JWKS em keycloak:8080
+      KC_HOSTNAME: ${IDP_URL:-http://localhost:8180}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      # placeholders ${...} do realm-agent-hub.json
+      KC_AUTOMACAO_CLIENT_SECRET: ${KC_AUTOMACAO_CLIENT_SECRET:?defina no .env}
+      LAB_PASSWORD_THEUSER: ${LAB_PASSWORD_THEUSER:?defina no .env}
+      LAB_PASSWORD_USER2: ${LAB_PASSWORD_USER2:?defina no .env}
+    volumes:
+      - ./identity/realm-agent-hub.json:/opt/keycloak/data/import/realm-agent-hub.json:ro
+    ports:
+      - "127.0.0.1:8180:8080"
+    healthcheck:
+      # a imagem não tem curl: HTTP cru na porta de gerenciamento
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
   # one-shot idempotente: papel e banco `adaptadores` (db/init_adaptadores.sql)
   db-init:
     image: postgres:17.12-alpine
@@ -42,12 +75,17 @@ services:
     # sem `ports`: só quem está na rede do compose (o gateway) alcança o serviço
     environment:
       ADAPTERS_SERVICE_TOKEN: ${ADAPTERS_SERVICE_TOKEN:?defina no .env}
-      IDENTITY_HMAC_SECRET: ${IDENTITY_HMAC_SECRET:?defina no .env}
+      # JWT do cliente: issuer é o que o host vê; o JWKS vem pela rede interna
+      IDENTITY_ISSUER: ${IDP_URL:-http://localhost:8180}/realms/agent-hub
+      IDENTITY_JWKS_URL: http://keycloak:8080/realms/agent-hub/protocol/openid-connect/certs
+      IDENTITY_AUDIENCE: agent-hub
       PETSTORE_BASE_URL: ${PETSTORE_BASE_URL:-https://petstore3.swagger.io/api/v3}
       ADAPTERS_DATABASE_URL: postgresql://adaptadores:${ADAPTERS_DB_PASSWORD}@postgres:5432/adaptadores
     depends_on:
       db-init:
         condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
 
   # testes de integração (Postgres real); só sobem com `make test-integracao`
   testes-integracao:
@@ -89,12 +127,12 @@ services:
       start_period: 30s
 
   ingress:
-    # borda: única porta publicada; remove headers x-mcp-* do cliente (ingress/Caddyfile)
+    # borda: única porta do hub publicada; remove headers x-mcp-* do cliente (ingress/Caddyfile)
     image: caddy:2.10.2-alpine
     volumes:
       - ./ingress/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
     depends_on:
       mcp-gateway:
         condition: service_healthy

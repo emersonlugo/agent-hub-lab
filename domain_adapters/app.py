@@ -24,6 +24,7 @@ from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from domain_adapters.common.idempotency import Idempotencia, RegistroDeIdempotencia
+from domain_adapters.common.identity import ConfigDeIdentidade, ValidadorDeToken
 from domain_adapters.common.upstream import Upstream
 from domain_adapters.loja.server import criar_servidor_loja, criar_servidor_loja_escrita
 
@@ -35,7 +36,7 @@ log = logging.getLogger(__name__)
 @dataclass
 class Config:
     service_token: str
-    identity_secret: str
+    identidade: ConfigDeIdentidade
     petstore_base_url: str = "https://petstore3.swagger.io/api/v3"
     # sem URL, a idempotência fica em memória (testes); no compose é sempre Postgres
     database_url: str | None = None
@@ -43,7 +44,8 @@ class Config:
 
     @classmethod
     def do_ambiente(cls) -> Config:
-        faltando = [v for v in ("ADAPTERS_SERVICE_TOKEN", "IDENTITY_HMAC_SECRET") if not os.environ.get(v)]
+        obrigatorias = ("ADAPTERS_SERVICE_TOKEN", "IDENTITY_ISSUER", "IDENTITY_JWKS_URL")
+        faltando = [v for v in obrigatorias if not os.environ.get(v)]
         if faltando:
             raise RuntimeError(f"variáveis obrigatórias ausentes: {', '.join(faltando)}")
         extra = {}
@@ -51,7 +53,12 @@ class Config:
             extra["allowed_hosts"] = [h.strip() for h in os.environ["ADAPTERS_ALLOWED_HOSTS"].split(",") if h.strip()]
         return cls(
             service_token=os.environ["ADAPTERS_SERVICE_TOKEN"],
-            identity_secret=os.environ["IDENTITY_HMAC_SECRET"],
+            identidade=ConfigDeIdentidade(
+                issuer=os.environ["IDENTITY_ISSUER"],
+                jwks_url=os.environ["IDENTITY_JWKS_URL"],
+                audience=os.environ.get("IDENTITY_AUDIENCE", "agent-hub"),
+                claim_cliente=os.environ.get("IDENTITY_CLIENT_CLAIM", "cliente"),
+            ),
             petstore_base_url=os.environ.get("PETSTORE_BASE_URL", cls.petstore_base_url),
             database_url=os.environ.get("ADAPTERS_DATABASE_URL") or None,
             **extra,
@@ -81,8 +88,13 @@ class AutenticacaoDeServico:
         await self.app(scope, receive, send)
 
 
-def criar_app(config: Config, petstore_transport: httpx.AsyncBaseTransport | None = None) -> ASGIApp:
+def criar_app(
+    config: Config,
+    petstore_transport: httpx.AsyncBaseTransport | None = None,
+    jwks_transport: httpx.AsyncBaseTransport | None = None,
+) -> ASGIApp:
     upstream = Upstream(config.petstore_base_url, transport=petstore_transport)
+    identidade = ValidadorDeToken(config.identidade, transport=jwks_transport)
     pool = None
     idempotencia: RegistroDeIdempotencia = Idempotencia()
     if config.database_url:
@@ -95,8 +107,8 @@ def criar_app(config: Config, petstore_transport: httpx.AsyncBaseTransport | Non
         idempotencia = IdempotenciaPostgres(pool)
     # chave = nome do servidor no gateway; leitura e escrita em endpoints separados
     dominios: dict[str, MCPServer] = {
-        "loja": criar_servidor_loja(upstream, config.identity_secret),
-        "loja_escrita": criar_servidor_loja_escrita(upstream, config.identity_secret, idempotencia),
+        "loja": criar_servidor_loja(upstream, identidade),
+        "loja_escrita": criar_servidor_loja_escrita(upstream, identidade, idempotencia),
     }
     seguranca = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
@@ -129,6 +141,7 @@ def criar_app(config: Config, petstore_transport: httpx.AsyncBaseTransport | Non
             for servidor in dominios.values():
                 await pilha.enter_async_context(servidor.session_manager.run())
             pilha.push_async_callback(upstream.fechar)
+            pilha.push_async_callback(identidade.fechar)
             yield
 
     async def healthz(_request):
