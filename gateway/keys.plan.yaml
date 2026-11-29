@@ -3,47 +3,50 @@
 consumidores:
   assistente:
     key_alias: assistente
-    mcp_servers:
+    servidores:
     - catalogo
     - loja
-    mcp_access_groups:
-    - consumidor_assistente
-    mcp_tool_permissions:
-      catalogo:
-      - buscar_pet_por_id
-      - consultar_estoque
-      - listar_pets_por_status
-      loja:
-      - criar_pedido
-      - meu_perfil
-      - resumo_da_loja
+    object_permission:
+      mcp_access_groups:
+      - consumidor_assistente
+      mcp_tool_permissions:
+        catalogo:
+        - buscar_pet_por_id
+        - consultar_estoque
+        - listar_pets_por_status
+        loja:
+        - criar_pedido
+        - meu_perfil
+        - resumo_da_loja
   claude-code:
     key_alias: claude-code
-    mcp_servers:
+    servidores:
     - catalogo
     - loja
-    mcp_access_groups:
-    - consumidor_claude_code
-    mcp_tool_permissions:
-      catalogo:
-      - buscar_pet_por_id
-      - consultar_estoque
-      - listar_pets_por_status
-      loja:
-      - meu_perfil
-      - resumo_da_loja
+    object_permission:
+      mcp_access_groups:
+      - consumidor_claude_code
+      mcp_tool_permissions:
+        catalogo:
+        - buscar_pet_por_id
+        - consultar_estoque
+        - listar_pets_por_status
+        loja:
+        - meu_perfil
+        - resumo_da_loja
   lucy:
     key_alias: lucy
-    mcp_servers:
+    servidores:
     - catalogo
     - loja
-    mcp_access_groups:
-    - consumidor_lucy
-    mcp_tool_permissions:
-      catalogo:
-      - buscar_pet_por_id
-      - consultar_estoque
-      - listar_pets_por_status
-      loja:
-      - meu_perfil
-      - resumo_da_loja
+    object_permission:
+      mcp_access_groups:
+      - consumidor_lucy
+      mcp_tool_permissions:
+        catalogo:
+        - buscar_pet_por_id
+        - consultar_estoque
+        - listar_pets_por_status
+        loja:
+        - meu_perfil
+        - resumo_da_loja

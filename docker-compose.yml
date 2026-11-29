@@ -1,0 +1,56 @@
+name: agent-hub-lab
+
+# Tudo vem do .env (copie de .env.example). ${VAR:?} faz o compose falhar se faltar.
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina no .env}
+      POSTGRES_DB: ${POSTGRES_DB:?defina no .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  domain-adapters:
+    build: .
+    image: agent-hub-lab/domain-adapters:dev
+    # sem `ports`: só quem está na rede do compose (o gateway) alcança o serviço
+    environment:
+      ADAPTERS_SERVICE_TOKEN: ${ADAPTERS_SERVICE_TOKEN:?defina no .env}
+      IDENTITY_HMAC_SECRET: ${IDENTITY_HMAC_SECRET:?defina no .env}
+      PETSTORE_BASE_URL: ${PETSTORE_BASE_URL:-https://petstore3.swagger.io/api/v3}
+
+  mcp-gateway:
+    # instância do LiteLLM dedicada a MCP (separada do LiteLLM de modelos)
+    image: ghcr.io/berriai/litellm:v1.110.4
+    command: ["--config", "/gateway/config.yaml", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?defina no .env}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?defina no .env}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      ADAPTERS_SERVICE_TOKEN: ${ADAPTERS_SERVICE_TOKEN:?defina no .env}
+    volumes:
+      - ./gateway:/gateway:ro
+      - ./catalog:/catalog:ro
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      domain-adapters:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+volumes:
+  pgdata:

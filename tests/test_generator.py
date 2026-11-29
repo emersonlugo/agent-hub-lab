@@ -45,9 +45,15 @@ def test_nivel_0_usa_spec_path_e_nivel_1_repassa_header(catalogo):
 
 def test_consumidor_so_leitura_nao_recebe_criar_pedido(catalogo):
     _, plano = compilar(catalogo)
-    assert "criar_pedido" not in plano["consumidores"]["lucy"]["mcp_tool_permissions"]["loja"]
-    assert "criar_pedido" not in plano["consumidores"]["claude-code"]["mcp_tool_permissions"]["loja"]
-    assert "criar_pedido" in plano["consumidores"]["assistente"]["mcp_tool_permissions"]["loja"]
+    permissoes = {nome: c["object_permission"] for nome, c in plano["consumidores"].items()}
+    assert permissoes["lucy"]["mcp_tool_permissions"]["loja"] == ["meu_perfil", "resumo_da_loja"]
+    assert "criar_pedido" not in permissoes["claude-code"]["mcp_tool_permissions"]["loja"]
+    assert "criar_pedido" in permissoes["assistente"]["mcp_tool_permissions"]["loja"]
+    assert permissoes["lucy"]["mcp_access_groups"] == ["consumidor_lucy"]
+    # nomes sem prefixo: com prefixo o LiteLLM zera as tools do servidor (spike, item 3)
+    for perm in permissoes.values():
+        for tools in perm["mcp_tool_permissions"].values():
+            assert not [t for t in tools if "-" in t]
 
 
 def test_recusa_consumidor_sem_aprovacao(catalogo):

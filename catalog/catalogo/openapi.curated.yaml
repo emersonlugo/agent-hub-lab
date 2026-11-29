@@ -13,7 +13,6 @@ paths:
   /pet/findByStatus:
     get:
       operationId: listar_pets_por_status
-      summary: Lista pets por situação
       description: >-
         Use para saber quais pets estão disponíveis, pendentes ou vendidos, ou para
         contar quantos há em cada situação. Retorna uma lista de pets com id, nome,
@@ -41,7 +40,6 @@ paths:
   /pet/{petId}:
     get:
       operationId: buscar_pet_por_id
-      summary: Busca um pet pelo id
       description: >-
         Use quando já souber o id numérico de um pet e precisar dos detalhes dele.
         Retorna id, nome, categoria, tags, fotos e situação; responde 404 se o pet
@@ -66,7 +64,6 @@ paths:
   /store/inventory:
     get:
       operationId: consultar_estoque
-      summary: Consulta o estoque por situação
       description: >-
         Use para ter uma visão agregada do estoque da loja. Retorna um mapa de
         situação para quantidade, por exemplo {"available": 10}; as chaves variam

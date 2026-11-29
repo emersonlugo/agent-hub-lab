@@ -83,6 +83,10 @@ def lint_spec(spec: dict) -> list[str]:
             else:
                 vistos[op_id] = onde
 
+            # O LiteLLM (v1.110.4) usa `summary` como descrição da tool quando ele existe,
+            # ignorando `description`. Proibimos `summary` para o texto validado ser o que o LLM lê.
+            if "summary" in operacao:
+                erros.append(f"{onde}: remova `summary` (o gateway o usaria no lugar de description)")
             descricao = " ".join(str(operacao.get("description", "")).split())
             if len(descricao) < DESCRICAO_MINIMA:
                 erros.append(

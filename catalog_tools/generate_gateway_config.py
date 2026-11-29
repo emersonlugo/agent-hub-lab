@@ -225,11 +225,16 @@ def compilar(catalog: Path, catalog_no_container: str = "/catalog") -> tuple[dic
             nome: sorted(t for t, tipo in dominios[nome].tools.items() if tipo == "read" or concedido == "write")
             for nome, concedido in sorted(consumidor.dominios.items())
         }
+        # Formato confirmado no spike (docs/FINDINGS.md, item 3), enviado como está para
+        # /key/generate: o access group dá os servidores; mcp_tool_permissions, com nomes de
+        # tool SEM prefixo, restringe as tools. Só o grupo liberaria todas as tools.
         plano["consumidores"][consumidor.nome] = {
             "key_alias": consumidor.nome,
-            "mcp_servers": sorted(consumidor.dominios),
-            "mcp_access_groups": [grupo_do_consumidor(consumidor.nome)],
-            "mcp_tool_permissions": tools_por_servidor,
+            "servidores": sorted(consumidor.dominios),
+            "object_permission": {
+                "mcp_access_groups": [grupo_do_consumidor(consumidor.nome)],
+                "mcp_tool_permissions": tools_por_servidor,
+            },
         }
     return config, plano
 

@@ -64,6 +64,11 @@ def test_recusa_descricao_curta(spec_curada):
     assert any("description com 18 caracteres" in e for e in lint_spec(spec_curada))
 
 
+def test_recusa_summary_que_esconderia_a_description(spec_curada):
+    spec_curada["paths"]["/store/inventory"]["get"]["summary"] = "Estoque"
+    assert any("remova `summary`" in e for e in lint_spec(spec_curada))
+
+
 def test_recusa_spec_sem_origem(spec_curada):
     spec_curada["info"]["description"] = "Spec curada, mas sem dizer de onde veio."
     assert any("origem" in e for e in lint_spec(spec_curada))
