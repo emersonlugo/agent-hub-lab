@@ -1,6 +1,7 @@
-"""Idempotência persistente em Postgres, segura entre réplicas do adaptador.
+"""Idempotência persistente em Postgres, segura entre réplicas do Tool Runtime.
 
-Protocolo por (cliente, chave), cada passo uma instrução atômica (autocommit):
+Protocolo por (escopo, chave), em que o runtime passa como escopo (coluna `cliente`)
+"<dominio>/<tool>/<sub do token>", cada passo uma instrução atômica (autocommit):
 1. apaga o registro do escopo se ele expirou (concluído há mais que `ttl` ou
    em andamento há mais que `prazo`, ou seja, abandonado por uma réplica que caiu);
 2. tenta reservar: INSERT ... estado 'em_andamento' ON CONFLICT DO NOTHING;
@@ -9,9 +10,10 @@ Protocolo por (cliente, chave), cada passo uma instrução atômica (autocommit)
 4. quem não reservou lê o registro: impressão diferente -> conflito; concluído ->
    replay; em andamento -> EmAndamento (tente de novo).
 
-Retomar uma reserva abandonada repete a operação. No domínio loja isso é seguro
-porque o id do pedido é determinístico por (cliente, chave): a origem recebe o
-mesmo pedido de novo, não um segundo.
+Retomar uma reserva abandonada repete a operação. É seguro quando a API também é
+idempotente pela chave (o manifesto repassa a chave com `idempotency.forward_header`);
+a Petstore ignora esse header, então ali a retomada pode gravar o pedido de novo
+(limitação do README).
 """
 
 from __future__ import annotations

@@ -54,7 +54,7 @@ smoke: env
 claude-code: env
 	./scripts/setup_claude_code.sh
 
-# latência de tools/call direto no adaptador vs via gateway, de dentro da rede do compose
+# latência de tools/call direto no Tool Runtime vs via gateway, de dentro da rede do compose
 bench: env
 	set -a; . ./.env; set +a; docker compose run --rm --no-deps --build \
 		-e GATEWAY_KEY="$$(cat .keys/assistente.key)" \

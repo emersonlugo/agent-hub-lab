@@ -1,6 +1,6 @@
 """Identidade do cliente: JWT do IdP (Keycloak no lab) no header x-customer-token.
 
-O adaptador valida o token sozinho, com a chave pública do IdP (JWKS):
+O Tool Runtime valida o token sozinho, com a chave pública do IdP (JWKS):
 - só RS256: `alg` vem do cabeçalho, mas só é aceito o que está na lista (nada de
   `none` nem HS256 com a chave pública);
 - `iss`, `aud`, `exp`, `iat` e `sub` obrigatórios; `aud` precisa ser o hub;

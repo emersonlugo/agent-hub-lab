@@ -11,7 +11,7 @@ Conecta como MCP client em /mcp/ e verifica:
 - headers x-mcp-* forjados pelo cliente não chegam ao gateway (ingress);
 - uma key feita à mão só com os grupos de leitura não alcança escrita;
 - as keys do gateway batem com o plano (auditoria);
-- o adaptador não é alcançável de fora do compose.
+- o Tool Runtime não é alcançável de fora do compose.
 
 Uso: python -m scripts.smoke_test
 """
