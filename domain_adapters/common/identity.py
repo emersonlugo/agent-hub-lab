@@ -99,6 +99,18 @@ class ValidadorDeToken:
 
     async def validar(self, token: str | None) -> str:
         """Devolve o cliente (claim configurado) ou levanta IdentidadeInvalida."""
+        dados = await self.validar_claims(token)
+        cliente = dados.get(self.config.claim_cliente)
+        if not isinstance(cliente, str) or not cliente:
+            raise IdentidadeInvalida(f"token sem o claim {self.config.claim_cliente!r}")
+        return cliente
+
+    async def validar_claims(self, token: str | None) -> dict:
+        """Devolve os claims do token verificado (assinatura, iss, aud, exp) ou levanta IdentidadeInvalida.
+
+        Não exige o claim do cliente: no Tool Runtime, cada manifesto diz quais claims usa
+        ({token.<claim>}), e um claim ausente é recusado na montagem da requisição.
+        """
         if not token:
             raise IdentidadeInvalida("token ausente")
         try:
@@ -120,10 +132,7 @@ class ValidadorDeToken:
             )
         except jwt.PyJWTError as exc:
             raise IdentidadeInvalida(type(exc).__name__) from exc
-        cliente = dados.get(self.config.claim_cliente)
-        if not isinstance(cliente, str) or not cliente:
-            raise IdentidadeInvalida(f"token sem o claim {self.config.claim_cliente!r}")
-        return cliente
+        return dados
 
     async def fechar(self) -> None:
         await self._http.aclose()
