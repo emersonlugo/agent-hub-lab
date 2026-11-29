@@ -10,4 +10,4 @@
 - [x] 8. Agente de exemplo + testes com LLM roteirizado
 - [x] 9. Integração com Claude Code
 - [x] 10. README
-- [ ] 11. Varredura de segredos + repositório privado no GitHub
+- [x] 11. Varredura de segredos + repositório privado no GitHub
