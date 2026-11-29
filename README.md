@@ -9,8 +9,8 @@ O laboratório prova, rodando de verdade:
 1. **Nível 0 (declarativo):** um domínio vira MCP **sem escrever MCP server**. Uma spec
    OpenAPI pública e curada vira tools pelo próprio LiteLLM (`spec_path`).
 2. **Nível 1 (adaptador):** o serviço `domain-adapters` cobre o que a spec não cobre:
-   identidade do cliente vinda de token assinado, composição de chamadas e escrita
-   idempotente.
+   identidade do cliente vinda do JWT de um IdP real (Keycloak), composição de chamadas e
+   escrita idempotente persistida em Postgres.
 3. **Catálogo como fonte da verdade:** manifestos YAML de domínio e de consumidor são
    compilados para a config do gateway. Ninguém edita a config do gateway à mão.
 4. **Uso real:** o gateway sobe com `docker compose`, e as tools funcionam no Claude Code.
@@ -31,12 +31,14 @@ Pesquisa, evidências do spike e números de latência estão em [`docs/FINDINGS
 ### Fluxo
 
 ```
-  Agente (Claude Code, assistente.py)            dois headers:
-  └─ MCP client ──────────────────────────────┐  x-litellm-api-key  → quem chama (consumidor)
-                                              │  x-customer-token   → de quem é o dado (cliente)
-                                              ▼
-                     ingress (Caddy, única porta publicada: 4000) — remove headers x-mcp-*
-                                              ▼
+  Pessoa ──login (device flow, navegador)──► keycloak (IdP, localhost:8180) ──► JWT do cliente
+                                                   │ JWKS (chave pública)
+  Agente (Claude Code, assistente.py)              │      dois headers:
+  └─ MCP client ──────────────────────────────┐    │      x-litellm-api-key  → quem chama (consumidor)
+     (rota do consumidor: /catalogo,loja/mcp) │    │      x-customer-token   → de quem é o dado (JWT)
+                                              ▼    │
+                     ingress (Caddy, porta 4000) — remove headers x-mcp-*
+                                              ▼    │
                      ┌──────────────── mcp-gateway (LiteLLM v1.110.4) ────────────────┐
                      │ autentica a key · grupos por capacidade + permissões por tool  │
                      │ prefixa as tools (<servidor>-<tool>) · repassa só os headers   │
@@ -45,10 +47,12 @@ Pesquisa, evidências do spike e números de latência estão em [`docs/FINDINGS
            nível 0 (spec_path)│                                           │ nível 1 (url + token de serviço
                               ▼                                           ▼          + x-customer-token)
         Petstore pública (API REST)                      domain-adapters (Starlette, sem porta publicada)
-        catalogo-listar_pets_por_status                  /loja/mcp         → loja-resumo_da_loja
-        catalogo-buscar_pet_por_id                                           loja-meu_perfil
-        catalogo-consultar_estoque                       /loja_escrita/mcp → loja_escrita-criar_pedido
-                                                                     └──► Petstore pública
+        catalogo-listar_pets_por_status                  valida o JWT (RS256, iss, aud, exp) com o JWKS
+        catalogo-buscar_pet_por_id                       /loja/mcp         → loja-resumo_da_loja
+        catalogo-consultar_estoque                                           loja-meu_perfil
+                                                         /loja_escrita/mcp → loja_escrita-criar_pedido
+                                                              ├──► Petstore pública
+                                                              └──► postgres, banco `adaptadores` (idempotência)
 
   catalog/*.yaml ──(catalog_tools/generate_gateway_config.py)──► gateway/config.yaml
                                                                + gateway/keys.plan.yaml ──► scripts/bootstrap_keys.py
@@ -69,6 +73,29 @@ isolada dê escrita a quem só tem leitura:
 | Auditoria | `make audit` compara as keys do gateway com `keys.plan.yaml` e aponta key feita à mão, grupo ou tool a mais e servidor concedido direto. Roda no `make smoke`. |
 | Borda | O ingress remove `x-mcp-*`, com que o cliente poderia sobrescrever a credencial que o gateway manda ao adaptador. |
 | Agente | Escrita só com confirmação (anotação MCP + `politica_de_tools.yaml`). |
+
+### Identidade do cliente (IdP)
+
+| | Como é |
+|---|---|
+| Quem emite | Keycloak 26.8.1 (`keycloak` no compose), realm `agent-hub` importado de `identity/realm-agent-hub.json`. Senhas e segredos entram por placeholders `${...}` vindos do `.env`. |
+| Login de pessoa | Cliente público `agent-hub-cli`, só **device flow** (RFC 8628) com PKCE S256: a pessoa digita a senha no IdP, nunca no terminal. Recebe um refresh token offline, guardado em `.keys/<perfil>.sessao.json` (0600, fora do git). |
+| Automação (só lab) | Cliente confidencial `agent-hub-automacao`, só senha (ROPC), para smoke, bench e `LOGIN=senha`. |
+| O token | Só o necessário: `iss`, `aud=agent-hub`, `sub`, `exp` e `cliente`. Não leva nome nem e-mail. O claim `cliente` (o usuário na Petstore) vem de um atributo que **só o admin** edita. |
+| Validação | No adaptador (`domain_adapters/common/identity.py`): só RS256; `iss`, `aud`, `exp`, `iat` e `sub` obrigatórios; JWKS em cache, rebuscado quando a chave gira, com limite contra `kid` inventado. Falha fecha, e o motivo vai só para o log. |
+| Validade | Access token de 1 h no cliente CLI, para caber numa sessão do Claude Code, e de 5 min no de automação. O `headersHelper` renova a cada conexão. |
+
+### Idempotência
+
+`criar_pedido` usa `IdempotenciaPostgres` (`domain_adapters/common/idempotency_pg.py`) no
+banco `adaptadores`, que tem papel próprio e não alcança o banco do LiteLLM:
+- a reserva é atômica (`INSERT ... ON CONFLICT DO NOTHING`); duas réplicas com a mesma
+  chave chamam a origem uma vez só;
+- o replay sobrevive ao reinício do adaptador;
+- os registros valem 24 h, e uma reserva abandonada é retomada depois de 60 s;
+- falha e cancelamento apagam a reserva.
+
+`make test-integracao` prova esses casos contra o Postgres real.
 
 ### Níveis de integração de um domínio
 
@@ -96,24 +123,27 @@ cp .env.example .env
 # troque TODOS os valores "troque-..." por segredos aleatórios, por exemplo:
 #   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 make install      # cria o .venv (Python 3.12) com as dependências travadas no uv.lock
-make test         # testes offline: Petstore falsa, rede externa bloqueada
-make up           # gera a config a partir do catálogo e sobe postgres, gateway, adaptadores e ingress
+make test         # testes offline: Petstore e IdP falsos, rede externa bloqueada
+make up           # gera a config e sobe postgres, keycloak, adaptadores, gateway e ingress
 make keys         # cria as virtual keys dos consumidores em .keys/ (fora do git)
-make smoke        # teste ponta a ponta contra o gateway real
+make smoke        # teste ponta a ponta contra o gateway e o IdP reais
+make test-integracao  # idempotência contra o Postgres real
 ```
 
 | Alvo | O que faz |
 |---|---|
 | `make install` | `uv sync` |
 | `make lint` | lint da spec curada e checagem de que `gateway/` está em dia com `catalog/` |
-| `make test` | `pytest`, totalmente offline |
+| `make test` | `pytest`, totalmente offline (os casos de Postgres são pulados) |
+| `make test-integracao` | `tests/test_idempotencia.py` contra o Postgres do compose, num esquema descartável |
+| `make login` | login do cliente no IdP por device flow (`PERFIL=assistente` por padrão; `LOGIN=senha` só no lab) |
 | `make generate` | compila `catalog/` para `gateway/config.yaml`, `gateway/keys.plan.yaml` e `gateway/politica_de_tools.yaml` |
 | `make up` | `generate` + `docker compose up`, reiniciando o gateway para ele ler a config nova |
 | `make keys` | `scripts/bootstrap_keys.py`: (re)cria uma key por consumidor |
 | `make audit` | `scripts/auditar_keys.py`: keys do gateway vs `keys.plan.yaml`; falha se divergirem |
 | `make smoke` | `scripts/smoke_test.py` |
 | `make claude-code` | `scripts/setup_claude_code.sh` |
-| `make bench` | latência `tools/call` direto vs via gateway vs via ingress, de dentro da rede do compose |
+| `make bench` | latência `tools/call`: direto, gateway em `/mcp/`, gateway na rota com servidores e ingress, de dentro da rede do compose |
 | `make down` | derruba o compose |
 
 ## Usando pelo Claude Code
@@ -127,9 +157,16 @@ make claude-code
 O script faz três coisas:
 1. (re)cria a key do consumidor `claude-code`, com os grupos `leitura_catalogo` e
    `leitura_loja` e sem o servidor `loja_escrita`;
-2. emite um token de cliente para `CUSTOMER_SUB` (padrão `user2`), válido por 7 dias;
-3. roda `claude mcp add --transport http -s user agent-hub http://localhost:4000/mcp/` com os
-   headers `x-litellm-api-key` e `x-customer-token`.
+2. se ainda não há sessão que renove, faz o **login do cliente por device flow**. Ele mostra
+   uma URL; abra no navegador e entre com um usuário do realm: `theuser` (Petstore
+   `theUser`, nome John James) ou `user2`, com a senha `LAB_PASSWORD_*` do `.env`.
+   Só no lab, `LOGIN=senha make claude-code` faz o login sem navegador, com a senha de
+   `CUSTOMER_SUB`;
+3. registra no Claude Code, com `claude mcp add-json -s user`, a rota do consumidor
+   (`http://localhost:4000/catalogo,loja/mcp`) com
+   `headersHelper: scripts/claude_code_headers.sh`. A cada conexão, o helper entrega a key
+   e um JWT válido, renovado com o refresh token offline. **Nenhum dos dois fica gravado no
+   `~/.claude.json`.**
 
 Confira com `claude mcp get agent-hub`; o status deve ser `✔ Connected`. Depois **abra uma
 sessão nova** do Claude Code, em qualquer pasta, e pergunte:
@@ -140,20 +177,22 @@ sessão nova** do Claude Code, em qualquer pasta, e pergunte:
 - "qual é o meu nome no cadastro?"
 
 Se preferir não gravar no escopo de usuário, existe a alternativa por projeto:
-[`.mcp.json.example`](.mcp.json.example). Copie para `.mcp.json` (está no `.gitignore`) e
-exporte as variáveis antes de abrir o Claude Code. Ele expande `${VAR}` em `url` e `headers`
-e pede aprovação do servidor na primeira sessão.
+[`.mcp.json.example`](.mcp.json.example), que usa o mesmo `headersHelper`. Copie para
+`.mcp.json` (está no `.gitignore`), rode `make login PERFIL=claude-code` e abra o Claude Code
+na raiz do repositório. Num `.mcp.json` de projeto, o Claude Code só roda o helper depois que
+você aceita o diálogo de confiança da pasta.
 
 ```bash
-export AGENT_HUB_KEY="$(cat .keys/claude-code.key)"
-export AGENT_HUB_CUSTOMER_TOKEN="$(.venv/bin/python -m scripts.make_customer_token)"
+make login PERFIL=claude-code
 cp .mcp.json.example .mcp.json && claude
 ```
 
 Para remover: `claude mcp remove agent-hub -s user`.
 
-> `make keys` e `docker compose down -v` recriam ou apagam as keys. Depois deles, rode
-> `make claude-code` de novo, senão o Claude Code fica com uma key inválida.
+> Rode `make claude-code` de novo depois de `make keys` ou `docker compose down -v`, que
+> recriam ou apagam as keys. O helper lê a key do arquivo, então basta ela existir. Rode de
+> novo também depois de recriar o container do `keycloak`, porque o IdP de laboratório
+> guarda as sessões só em memória e o refresh token deixa de valer.
 
 ## Agente de exemplo
 
@@ -165,6 +204,9 @@ Preencha `LLM_BASE_URL`, `LLM_API_KEY` e `LLM_MODEL` no `.env` (validado com a G
 .venv/bin/python -m agent.assistente "quantos pets estão vendidos?"
 ```
 
+- **De quem é o dado:** o JWT vem de `AGENT_HUB_CUSTOMER_TOKEN`; senão, da sessão de
+  `make login PERFIL=assistente`; senão, só no lab, do login por senha de `CUSTOMER_SUB`.
+- **Rota:** conecta em `caminho_mcp` do consumidor (`/catalogo,loja,loja_escrita/mcp`).
 - **Sem allow-list de nomes:** o agente usa o que `tools/list` devolve.
 - **Política por anotação e catálogo:** a tool roda direto só se alguma fonte disser
   leitura e nenhuma disser escrita. As fontes são a anotação MCP (`read_only_hint`) e
@@ -215,6 +257,9 @@ Preencha `LLM_BASE_URL`, `LLM_API_KEY` e `LLM_MODEL` no `.env` (validado com a G
 3. Rode `make keys`, ou só a nova com `.venv/bin/python -m scripts.bootstrap_keys --only <nome>`.
    A key aparece em `.keys/<nome>.key`. Como os grupos são capacidades,
    incluir um consumidor **não muda** `gateway/config.yaml` nem exige reiniciar o gateway.
+4. Configure o consumidor para usar `caminho_mcp` do plano (por exemplo,
+   `/catalogo,loja/mcp`) em vez de `/mcp/`: as tools e as permissões são as mesmas, e cada
+   chamada fica ~50 ms mais rápida.
 
 ## Estrutura
 
@@ -223,10 +268,12 @@ catalog/            manifestos (fonte da verdade) e a spec curada do nível 0
 catalog_tools/      lint da spec (gate de CI) e gerador da config do gateway
 gateway/            GERADO: config.yaml (LiteLLM), keys.plan.yaml e politica_de_tools.yaml; não edite
 ingress/            Caddyfile da borda (remove headers x-mcp-* antes do gateway)
+identity/           realm do Keycloak (clientes, mapeadores de claim, usuários de teste)
+db/                 provisionamento idempotente do banco `adaptadores`
 domain_adapters/    nível 1: app Starlette com um mount /<servidor>/mcp por servidor (leitura e escrita)
 agent/              agente de exemplo e helper de conexão MCP com headers
-scripts/            bootstrap e auditoria de keys, token de cliente, smoke test, benchmark, setup do Claude Code
-tests/              pytest offline (Petstore falsa via httpx.MockTransport)
+scripts/            keys (bootstrap e auditoria), login no IdP e headersHelper, smoke, benchmark, setup do Claude Code
+tests/              pytest offline (Petstore e IdP falsos) + integração com Postgres
 docs/FINDINGS.md    pesquisa, respostas do spike com evidência e versões testadas
 ```
 
@@ -252,9 +299,15 @@ Todas estão medidas ou reproduzidas no container; os detalhes estão em `docs/F
    ainda é alcançável sem passar pela borda. Em produção, uma regra de rede deve permitir só
    ingress → gateway. Os headers `x-mcp-servers` e `x-mcp-access-groups` também caem; escolha
    servidores pelo caminho (`/<servidor>/mcp`).
-4. **Latência do gateway:** de ~80 a ~140 ms no p50 por `tools/call`, conforme a carga da
-   máquina, medidos sem upstream dentro do compose. Não houve tuning. O ingress acrescenta
-   de 0 a 10 ms, dentro do ruído.
+4. **Latência do gateway.** A meta era no máximo +30 ms no p50 e **não foi atingida**.
+   **Melhorado:** pela rota com os servidores na URL (`caminho_mcp`), o salto caiu de
+   **+95 para +45 ms** no p50 e de +121 para +61 ms no p95. O agregador `/mcp/` custa ~50 ms
+   a mais, com 1 ou 3 servidores na key. **Resta:** um piso de ~30 ms por requisição no
+   LiteLLM (um `ping` MCP já custa isso; a autenticação da key sozinha, ~14 ms). As opções de
+   configuração testadas (logs e atualização de gastos, nível de log, cache de keys) não
+   mudam o p50. Sem um profiler dentro do gateway, não dá para atribuir o piso a funções;
+   está tudo na seção 10 do FINDINGS. Para tools de centenas de ms, +45 ms é aceitável;
+   para tools rápidas, pesa. O ingress acrescenta de 0 a 10 ms.
 5. **Escrita isolada por estrutura.** O access group sozinho liberava todas as tools do
    servidor. **Resolvido:** a escrita fica em servidor, endpoint e grupo próprios, e uma key
    só com grupos de leitura não alcança escrita (tem teste no smoke). **Resta:** um admin
@@ -262,16 +315,25 @@ Todas estão medidas ou reproduzidas no container; os detalhes estão em `docs/F
    `make audit` aponta isso. Nomes **com prefixo** em `mcp_tool_permissions` continuam zerando
    as tools do servidor sem erro; o gerador nunca os emite.
 6. **Petstore pública é um sandbox compartilhado.** Os dados mudam a qualquer momento. Hoje
-   `user1` não existe e `user2` está **sem nome**, então "qual é o meu nome" responde que o
-   nome não está informado. Troque `CUSTOMER_SUB` (por exemplo, `theUser`) se o `user2` sumir.
+   `user1` não existe, `user2` está **sem nome** e `theUser` se chama John James. O usuário
+   da Petstore de cada pessoa do IdP é o atributo `petstore_username` do realm; o padrão do
+   lab é `theuser` → `theUser`. A Petstore responde **500**, e não 404, para usuário
+   inexistente. Neste momento, o `/store/inventory` e as escritas dela também estão em 500.
    `criar_pedido` de verdade grava nesse sandbox público. Ele recusa pet inexistente ou que
    não esteja `available`, mas a checagem e a gravação não são atômicas: outro cliente pode
    vender o pet entre as duas chamadas, porque a Petstore não oferece reserva.
-7. **Estado só em memória:** a idempotência dos pedidos se perde quando o adaptador reinicia.
-   Em produção, seria Redis ou Postgres.
-8. **Token de cliente emitido pelo laboratório:** `scripts/make_customer_token.py` faz o papel
-   do IdP/BFF. O segredo HMAC é compartilhado; em produção, seria assinatura assimétrica
-   (JWT/JWKS).
+7. **Idempotência em Postgres.** **Resolvido:** é persistente e segura entre réplicas, e
+   `make test-integracao` prova isso. **Resta:** retomar uma reserva abandonada (réplica que
+   caiu no meio) repete a operação. No domínio loja isso é seguro, porque o id do pedido é
+   determinístico por (cliente, chave) e a origem recebe o mesmo pedido de novo. Um domínio
+   novo precisa de uma garantia equivalente na origem.
+8. **IdP de laboratório.** **Resolvido:** o JWT do Keycloak, validado por JWKS, substituiu o
+   token HMAC. **Resta:**
+   - o Keycloak roda em modo dev, com dados no próprio container: recriá-lo derruba as
+     sessões, e é preciso rodar `make claude-code` de novo;
+   - o cliente `agent-hub-automacao` (senha, ROPC) existe só para automação do lab e não
+     deve ir para produção;
+   - em produção, o issuer seria o IdP da empresa, com TLS.
 9. **O gateway só lê a config na partida.** `make up` reinicia o gateway depois de gerar.
 10. **O prompt `loja-atendimento_loja` cita tools sem prefixo** (`meu_perfil`, `criar_pedido`);
     o agente as vê como `loja-meu_perfil` e `loja_escrita-criar_pedido`.
@@ -282,3 +344,11 @@ Todas estão medidas ou reproduzidas no container; os detalhes estão em `docs/F
     falso positivo, porque o número não aparece literalmente no resultado.
 12. **Mac Intel:** o `cryptography>=49` não publica wheel para macOS x86_64. O `pyproject.toml`
     restringe a versão `<49` só nessa plataforma.
+13. **Token que vence no meio de uma sessão do Claude Code.** Quando o JWT do cliente expira,
+    o adaptador responde com um erro de tool ("cliente não autenticado") dentro de um HTTP
+    200, e não com 401. Por isso o Claude Code não roda o `headersHelper` de novo sozinho.
+    **Contorno:** o access token do cliente CLI vale 1 h, e reconectar em `/mcp` (ou abrir
+    uma sessão nova) busca outro.
+14. **Listagens com servidor de nível 0 geram avisos.** Em operações como listar prompts e
+    resources, o LiteLLM tenta abrir sessão MCP na URL da API REST do nível 0 (a Petstore), que
+    responde "Not Found"; o resultado é um traceback de WARNING no log. As tools funcionam.

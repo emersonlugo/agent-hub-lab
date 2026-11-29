@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.se_preciso and ler_sessao(args.perfil):
             try:
-                token_de_acesso(args.perfil)
+                token_de_acesso(args.perfil, renovar=True)  # confirma no IdP, não no cache
                 print(f"sessão de {args.perfil!r} válida; nada a fazer", file=sys.stderr)
                 return 0
             except ErroDeLogin:

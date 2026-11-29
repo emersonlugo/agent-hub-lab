@@ -18,6 +18,6 @@
 - [x] Escrita isolada: endpoint, servidor e access group próprios; grupos por capacidade
 - [x] Auditoria de keys contra o plano (`make audit`, também no smoke)
 - [x] Política de tools gerada do catálogo para o nível 0, usada pelo agente
-- [ ] Identidade via IdP real (JWT/JWKS)
-- [ ] Idempotência persistente (Postgres)
-- [ ] Investigar a latência do gateway
+- [x] Identidade via IdP real: Keycloak, device flow com PKCE, JWT validado por JWKS, headersHelper no Claude Code
+- [x] Idempotência persistente em Postgres, segura entre réplicas (`make test-integracao`)
+- [x] Latência investigada: rota com os servidores na URL (+95 -> +45 ms); meta de +30 ms não atingida (FINDINGS §10)

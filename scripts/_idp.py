@@ -141,12 +141,16 @@ def ler_sessao(perfil: str) -> dict | None:
         return None
 
 
-def token_de_acesso(perfil: str) -> str:
-    """Access token válido do perfil: o do cache ou um renovado com o refresh token."""
+def token_de_acesso(perfil: str, *, renovar: bool = False) -> str:
+    """Access token válido do perfil: o do cache ou um renovado com o refresh token.
+
+    `renovar=True` ignora o cache e vai ao IdP: é como se confirma que a sessão ainda vale
+    (um IdP recriado tem chaves novas, e o token em cache, mesmo sem vencer, não vale mais).
+    """
     sessao = ler_sessao(perfil)
     if not sessao or not sessao.get("refresh_token"):
         raise ErroDeLogin(f"perfil {perfil!r} sem sessão; rode `make login PERFIL={perfil}`")
-    if sessao["expira_em"] - MARGEM_DE_RENOVACAO > time.time():
+    if not renovar and sessao["expira_em"] - MARGEM_DE_RENOVACAO > time.time():
         return sessao["access_token"]
     novos = _pedir_token({
         "grant_type": "refresh_token",

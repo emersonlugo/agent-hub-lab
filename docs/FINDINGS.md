@@ -90,6 +90,11 @@ Fonte: [Claude Code MCP](https://code.claude.com/docs/en/mcp).
   (`ANTHROPIC_API_KEY` etc.) são lidos como vazios — usamos nomes próprios
   (`AGENT_HUB_KEY`, `AGENT_HUB_CUSTOMER_TOKEN`).
 - Servidores de `.mcp.json` (escopo projeto) pedem aprovação na sessão interativa.
+- `headersHelper` (adotado na seção 11): é um comando que imprime um JSON de headers. O
+  Claude Code roda o helper a cada conexão (no início da sessão e ao reconectar) e de novo
+  depois de um 401/403 numa chamada de tool, com limite de 10 s. Os headers dinâmicos
+  vencem os estáticos de mesmo nome. Num `.mcp.json` de projeto ou de escopo local, o helper
+  só roda depois do diálogo de confiança da pasta.
 
 ## 5. Ambiente
 
@@ -214,6 +219,8 @@ Máquina: Docker Desktop no macOS (x86_64, 12 CPUs, 8 GB para a VM).
 - Para tools que já chamam APIs reais (centenas de ms), o hop pesa ~20-25%; para tools
   rápidas, domina. Não tentamos tunar (cache, workers, logging); isso fica como próximo
   passo.
+- **Atualizado na seção 10:** com a rota que lista os servidores na URL, o hop cai para
+  ~+45 ms.
 
 ## 7. Validação pelo Claude Code
 
@@ -307,3 +314,154 @@ confirmação para `catalogo-consultar_estoque`. Agora:
 **Proposta de correção upstream, não aberta:** no gerador OpenAPI do LiteLLM, preencher
 `readOnlyHint=true` e `idempotentHint=true` para GET/HEAD, e `idempotentHint=true` para
 PUT/DELETE. Com isso, a política gerada pelo catálogo deixaria de ser necessária no nível 0.
+
+## 9. Idempotência persistente (limitação 7 do README)
+
+`IdempotenciaPostgres` (`domain_adapters/common/idempotency_pg.py`): uma linha por
+`(cliente, chave)` com `impressao`, `estado` (`em_andamento` ou `concluido`), `resultado`
+(jsonb) e `expira_em`. Cada passo é uma instrução atômica, em autocommit:
+1. apaga a linha do escopo se ela venceu;
+2. tenta reservar com `INSERT ... ON CONFLICT DO NOTHING`;
+3. quem reservou executa a operação **fora** da conexão e grava `concluido`; se a
+   operação falhar ou for cancelada, a reserva é apagada;
+4. quem não reservou recebe conflito (argumentos diferentes), replay (`concluido`) ou
+   `EmAndamento`, que chega ao agente como "tente de novo em instantes".
+
+O banco `adaptadores` tem papel próprio, criado pelo serviço `db-init` (idempotente, roda
+em todo `make up`), e esse papel não conecta no banco do LiteLLM. Conferido no Postgres:
+`has_database_privilege('adaptadores', 'litellm', 'CONNECT') = f`.
+
+`make test-integracao` roda `tests/test_idempotencia.py` na rede do compose, num esquema
+descartável. **8 passaram:**
+- o contrato comum às duas implementações (replay, conflito, escopo por cliente, falha
+  não memorizada);
+- a sobrevivência a um pool novo, que simula o restart;
+- duas réplicas simultâneas, com origem chamada 1 vez, uma resposta de sucesso e um
+  `EmAndamento`;
+- a expiração e a retomada de reserva abandonada depois do prazo;
+- o cancelamento liberando a reserva.
+
+## 10. Investigação da latência (limitação 4 do README)
+
+Meta adotada: hop do gateway de no máximo +30 ms no p50. Tudo medido dentro do compose,
+sem upstream: `meu_perfil` com token inválido, e o adaptador responde em ~2,5 ms.
+
+**Sem profiler.** A tentativa de rodar `py-spy` dentro do gateway, com `SYS_PTRACE` e o
+binário baixado do PyPI (0.4.3, checksum conferido), foi bloqueada pela política de
+permissões da sessão. A investigação seguiu por A/B de configuração e de forma da
+requisição.
+
+**Custo fixo do LiteLLM fora do MCP** (n=100):
+
+| Rota | p50 (ms) |
+|---|---|
+| `GET /health/liveliness` (sem autenticação) | 1,4 |
+| `GET /key/info` (autentica a key) | 15,2 |
+| `GET /v1/mcp/server` (autentica + REST de MCP) | 28,5 |
+
+**Opções de configuração** (A/B, uma por vez, mesma carga de 20 s, gateway recriado em
+cada variante):
+
+| Variante | p50 (ms) | p95 (ms) |
+|---|---|---|
+| base | 98,3 / 100,1 (repetida no fim) | 131,3 / 133,4 |
+| `disable_spend_logs` + `disable_error_logs` | 94,2 | 117,6 |
+| + `disable_spend_updates` | 95,6 | 118,2 |
+| + `LITELLM_LOG=ERROR` | 95,5 | 118,4 |
+| + `user_api_key_cache_ttl: 600` | 100,6 | 147,2 |
+
+Nenhuma passa do ruído no p50. Desligar o registro de gastos tira ~13 ms do p95, mas
+desligaria a trilha de uso por key, que é um requisito de governança do hub. Por isso não
+adotamos.
+
+**Forma da requisição** (n=60; keys temporárias, apagadas depois, com `make audit` OK):
+
+| Requisição | p50 (ms) |
+|---|---|
+| `ping` em `/mcp/` | 62,9 |
+| `ping` em `/loja/mcp` (piso por requisição) | 29,9 |
+| `tools/list` em `/mcp/` (3 servidores) / em `/loja/mcp` | 128,8 / 81,7 |
+| `tools/call` em `/mcp/`, com key de 1, 2 ou 3 servidores | 98,5 / 100,7 / 99,4 |
+| `tools/call` em `/catalogo,loja/mcp`, mesma key | **46,9** |
+| `tools/call` em `/loja/mcp`, mesma key | 47,6 |
+
+O agregador `/mcp/` custa ~50 ms a mais **independentemente** de quantos servidores a key
+enxerga. Com os servidores listados na URL, as tools, os prefixos e as permissões são os
+mesmos (seção 6, item 5; o smoke confere). A latência cai pela metade.
+
+**Decisão:** o plano de keys ganhou `caminho_mcp` por consumidor
+(`/catalogo,loja/mcp`), e o Claude Code, o agente e o bench passaram a usá-lo. `make bench`
+depois da mudança:
+
+| Cenário | Caminho | p50 (ms) | p95 (ms) |
+|---|---|---|---|
+| sem upstream | direto | 2,4 | 3,2 |
+| | gateway `/mcp/` | 98,0 | 124,6 |
+| | **gateway pela rota** | **47,8** | **63,7** |
+| | hop `/mcp/` / **hop rota** | +95,5 / **+45,4** | +121,4 / **+60,5** |
+| com upstream (`resumo_da_loja`) | direto / `/mcp/` / rota | 151,6 / 260,7 / 202,5 | 181,8 / 328,3 / 213,3 |
+
+**Meta não atingida:** sobram +45 ms, contra os +30 da meta. O piso de ~30 ms é o
+`ping` na rota mais barata: autenticação da key (~14 ms) mais o transporte MCP do LiteLLM.
+Nenhuma configuração o reduz. Próximos passos possíveis:
+- perfil com `py-spy` (exige liberar `SYS_PTRACE` no container do gateway);
+- abrir issue no LiteLLM sobre o custo do agregador `/mcp/`;
+- para domínios em que 45 ms pesem, aceitar o custo ou medir se uma réplica do gateway
+  mais perto do domínio compensa.
+
+Expor o domínio sem o gateway não está entre as opções, porque perde a governança.
+
+**Achado lateral:** em listagens de prompts e resources, o LiteLLM tenta sessão MCP na URL
+REST do servidor de nível 0 (`https://petstore3.swagger.io/api/v3`) e registra
+`MCP client run_with_session failed ... MCPError: Not Found` com traceback de WARNING. Não
+afeta `tools/call`.
+
+## 11. Identidade via IdP real (limitação 8 do README)
+
+Keycloak 26.8.1 (`quay.io/keycloak/keycloak:26.8.1`; o 26.8.2 tinha 10 dias e ficou de
+fora pela regra de versões com ao menos duas semanas). O realm vem de
+`identity/realm-agent-hub.json`. Conferido no container:
+
+| Premissa | Resultado |
+|---|---|
+| Placeholders `${VAR}` no import do realm | resolvidos do ambiente: as senhas e o segredo do `.env` funcionam |
+| `KC_HOSTNAME=http://localhost:8180` + `KC_HOSTNAME_BACKCHANNEL_DYNAMIC` | `iss` = `http://localhost:8180/realms/agent-hub` tanto pedindo do host quanto de `keycloak:8080` dentro da rede; o JWKS vem pela rede interna |
+| Claims do access token | só `aud=agent-hub`, `azp`, `cliente`, `exp`, `iat`, `iss`, `jti`, `scope`, `sid`, `sub`, `typ`: sem nome nem e-mail (`defaultClientScopes: [basic]`) |
+| `cliente` vem de um atributo editável só pelo admin | `theuser` → `cliente=theUser`. O Keycloak põe o username em minúsculas, por isso o claim não usa `preferred_username` |
+| Usuário sem o atributo | token sem `cliente`; o adaptador recusa |
+| ROPC no cliente CLI | `400 unauthorized_client` (só device flow) |
+| Device flow com PKCE | exige `code_challenge` (`S256`); sem ele, `400 Missing parameter: code_challenge_method` |
+| Token offline | exigiu `realmRoles: [offline_access]` nos usuários importados; sem isso, `not_allowed: Offline tokens not allowed` |
+
+**Device flow de ponta a ponta:** um navegador simulado abre a URL, envia usuário e
+senha e aprova o consentimento. O resultado foi "Device Login Successful", a sessão em
+`.keys/<perfil>.sessao.json` (0600) e um token `azp=agent-hub-cli` de 1 h com
+`cliente=theUser`. A simulação gerencia os cookies à mão: o Keycloak os marca como
+`Secure`, e o httpx não os envia por HTTP, embora um navegador os aceite em localhost.
+Forçando a expiração do token em cache, `scripts.login --token` renovou com o refresh
+token (`jti` novo) e manteve o refresh.
+
+**Validação no adaptador:** `tests/test_identidade.py` tem 15 casos:
+- recusados: token ausente, malformado, expirado, de outra audiência, de outro issuer,
+  com assinatura forjada no mesmo `kid`, sem `cliente`, com `cliente` vazio, sem `sub`,
+  com `alg=none` e com HS256 usando a chave pública como segredo;
+- rotação de chave: rebusca o JWKS e recusa o token da chave antiga;
+- 20 `kid` inventados geram 0 buscas extras ao JWKS;
+- IdP fora do ar com cache: valida; sem cache: recusa.
+
+No ambiente real, recriar o Keycloak gerou chaves novas, e o adaptador, com o JWKS
+antigo em cache, passou a validar os tokens novos sem reinício (rotação real).
+
+**Smoke** (14 verificações, todas OK):
+- o JWT do Keycloak dá acesso ao perfil do `theUser`;
+- um JWT forjado (mesmos claims e `kid`, outra chave) e um usuário do IdP sem cadastro na
+  loja recebem o erro genérico;
+- os motivos aparecem só no log do adaptador (`InvalidSignatureError` e
+  `token sem o claim 'cliente'`).
+
+**Claude Code** (`make claude-code`, device flow):
+- o registro tem `headersHelper` e a rota `/catalogo,loja/mcp`;
+- `~/.claude.json` não contém `x-litellm-api-key` nem `x-customer-token`;
+- `claude mcp get` → `✔ Connected`;
+- numa sessão nova (`claude -p`, fora do repositório), listou as 5 tools e respondeu
+  "John James".
