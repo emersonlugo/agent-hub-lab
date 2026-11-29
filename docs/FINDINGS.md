@@ -211,3 +211,13 @@ Máquina: Docker Desktop no macOS (x86_64, 12 CPUs, 8 GB para a VM).
 - Para tools que já chamam APIs reais (centenas de ms), o hop pesa ~20-25%; para tools
   rápidas, domina. Não tentamos tunar (cache, workers, logging); isso fica como próximo
   passo.
+
+## 7. Validação pelo Claude Code
+
+`make claude-code` registrou o hub (`claude mcp add --transport http -s user agent-hub
+http://localhost:4000/mcp/ --header ...`); `claude mcp get agent-hub` → `✔ Connected`.
+Numa sessão nova não interativa (`claude -p ... --allowedTools "mcp__agent-hub__*"`,
+rodando fora do repositório), o Claude Code listou exatamente as 5 tools da key
+`claude-code` (sem `loja-criar_pedido`) e respondeu às perguntas do README: 72 pets
+disponíveis, 1 vendido, e o nome do `user2` vazio no cadastro público (o registro da
+Petstore hoje é `{"id":2,"username":"user2","userStatus":0}`).

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "agent-hub": {
+      "type": "http",
+      "url": "${AGENT_HUB_URL:-http://localhost:4000/mcp/}",
+      "headers": {
+        "x-litellm-api-key": "Bearer ${AGENT_HUB_KEY}",
+        "x-customer-token": "${AGENT_HUB_CUSTOMER_TOKEN}"
+      }
+    }
+  }
+}
