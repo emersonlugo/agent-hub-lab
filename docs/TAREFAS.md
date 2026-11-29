@@ -3,7 +3,7 @@
 - [x] 1. Esqueleto: git, pyproject (uv, Python 3.12), .gitignore, .env.example
 - [x] 2. docs/FINDINGS.md com a pesquisa
 - [x] 3. Catálogo + spec curada (nível 0) + lint + testes
-- [ ] 4. Gerador de config + keys.plan + testes
+- [x] 4. Gerador de config + keys.plan + testes
 - [ ] 5. domain-adapters (loja) + testes sobre HTTP real
 - [ ] 6. Docker Compose + bootstrap de keys + token de cliente + smoke test
 - [ ] 7. Spike no container (6 itens) + benchmark de latência

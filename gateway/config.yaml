@@ -1,0 +1,38 @@
+# ARQUIVO GERADO por catalog_tools/generate_gateway_config.py — NÃO EDITE.
+# Fonte da verdade: catalog/. Para mudar, edite os manifestos e rode `make generate`.
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  require_key_mcp_access_defined: true
+mcp_servers:
+  catalogo:
+    description: Catálogo público de pets da loja (somente leitura), gerado da spec OpenAPI curada.
+    url: https://petstore3.swagger.io/api/v3
+    spec_path: /catalog/catalogo/openapi.curated.yaml
+    auth_type: none
+    allowed_tools:
+    - buscar_pet_por_id
+    - consultar_estoque
+    - listar_pets_por_status
+    access_groups:
+    - consumidor_assistente
+    - consumidor_claude_code
+    - consumidor_lucy
+    allow_all_keys: false
+  loja:
+    description: Loja do cliente autenticado (perfil, resumo e pedidos), via adaptador de domínio.
+    url: http://domain-adapters:8000/loja/mcp
+    transport: http
+    auth_type: bearer_token
+    auth_value: os.environ/ADAPTERS_SERVICE_TOKEN
+    extra_headers:
+    - x-customer-token
+    allowed_tools:
+    - criar_pedido
+    - meu_perfil
+    - resumo_da_loja
+    access_groups:
+    - consumidor_assistente
+    - consumidor_claude_code
+    - consumidor_lucy
+    allow_all_keys: false
