@@ -146,5 +146,24 @@ services:
       timeout: 5s
       retries: 10
 
+  # SPIKE build vs buy (docs/SPIKE_CONTEXTFORGE.md): só sobe com `docker compose --profile spike up -d contextforge`
+  contextforge:
+    profiles: ["spike"]
+    image: ghcr.io/ibm/mcp-context-forge:v1.1.1
+    environment:
+      HOST: 0.0.0.0
+      PORT: "4444"
+      DATABASE_URL: sqlite:////tmp/mcp.db
+      JWT_SECRET_KEY: ${CF_JWT_SECRET_KEY:?defina no .env}
+      PLATFORM_ADMIN_EMAIL: admin@example.com
+      PLATFORM_ADMIN_PASSWORD: ${CF_ADMIN_PASSWORD:?defina no .env}
+      BASIC_AUTH_PASSWORD: ${CF_ADMIN_PASSWORD:?defina no .env}
+      DEFAULT_USER_PASSWORD: ${CF_ADMIN_PASSWORD:?defina no .env}
+      AUTH_ENCRYPTION_SECRET: ${CF_JWT_SECRET_KEY:?defina no .env}
+      MCPGATEWAY_UI_ENABLED: "true"
+      MCPGATEWAY_ADMIN_API_ENABLED: "true"
+    ports:
+      - "127.0.0.1:4444:4444"
+
 volumes:
   pgdata:
