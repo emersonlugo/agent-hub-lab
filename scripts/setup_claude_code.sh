@@ -4,7 +4,7 @@
 # 1. (re)cria a virtual key do consumidor `claude-code` (leitura em catalogo e loja);
 # 2. faz login do cliente no IdP, se ainda não houver sessão que renove:
 #    device flow no navegador (padrão) ou, SÓ NO LAB, LOGIN=senha com a senha do .env;
-# 3. roda `claude mcp add-json` apontando para $GATEWAY_URL/mcp/ com
+# 3. roda `claude mcp add-json` apontando para a rota do consumidor ($GATEWAY_URL/catalogo,loja/mcp) com
 #    headersHelper = scripts/claude_code_headers.sh. Key e token NÃO ficam no
 #    ~/.claude.json: o helper os entrega a cada conexão.
 #
@@ -29,7 +29,9 @@ $PY -m scripts.bootstrap_keys --only claude-code
 $PY -m scripts.login --perfil claude-code --metodo "${LOGIN:-dispositivo}" --se-preciso
 "$HELPER" >/dev/null || { echo "ERRO: o headersHelper falhou; veja a mensagem acima"; exit 1; }
 
-CONFIG="$($PY -c 'import json,sys; print(json.dumps({"type": "http", "url": sys.argv[1], "headersHelper": sys.argv[2]}))' "$GATEWAY/mcp/" "$HELPER")"
+# rota com os servidores do consumidor (caminho_mcp do plano): ~50 ms mais rápida que /mcp/
+URL="$($PY -c 'from scripts._comum import url_mcp; print(url_mcp("claude-code"))')"
+CONFIG="$($PY -c 'import json,sys; print(json.dumps({"type": "http", "url": sys.argv[1], "headersHelper": sys.argv[2]}))' "$URL" "$HELPER")"
 claude mcp remove "$NOME" -s "$ESCOPO" >/dev/null 2>&1 || true
 claude mcp add-json -s "$ESCOPO" "$NOME" "$CONFIG"
 

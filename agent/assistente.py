@@ -210,7 +210,7 @@ async def confirmar_no_terminal(nome: str, argumentos: dict[str, Any]) -> bool:
 
 async def _main(argv: list[str] | None = None) -> int:
     from agent.conexao import conectar, headers_do_hub
-    from scripts._comum import RAIZ, carregar_env, exigir, gateway_url, ler_key
+    from scripts._comum import RAIZ, carregar_env, exigir, ler_key, url_mcp
 
     carregar_env()
     parser = argparse.ArgumentParser(description="agente de exemplo do Agent Hub")
@@ -231,7 +231,7 @@ async def _main(argv: list[str] | None = None) -> int:
 
     politica = carregar_politica(Path(os.environ.get("POLITICA_DE_TOOLS", RAIZ / "gateway" / "politica_de_tools.yaml")))
     llm = LLMOpenAI(os.environ["LLM_BASE_URL"], os.environ["LLM_API_KEY"], os.environ["LLM_MODEL"])
-    async with conectar(f"{gateway_url()}/mcp/", headers_do_hub(ler_key(args.consumidor), token)) as hub:
+    async with conectar(url_mcp(args.consumidor), headers_do_hub(ler_key(args.consumidor), token)) as hub:
         resposta = await responder(args.pergunta, hub, llm, confirmar_no_terminal, args.max_passos, politica)
     print(resposta.texto)
     for execucao in resposta.execucoes:

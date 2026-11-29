@@ -32,6 +32,16 @@ def gateway_url() -> str:
     return os.environ.get("GATEWAY_URL", "http://localhost:4000").rstrip("/")
 
 
+def url_mcp(consumidor: str) -> str:
+    """URL do hub para o consumidor: a rota com os servidores dele (caminho_mcp do plano)."""
+    import yaml
+
+    plano = yaml.safe_load((RAIZ / "gateway" / "keys.plan.yaml").read_text(encoding="utf-8"))["consumidores"]
+    if consumidor not in plano:
+        sys.exit(f"ERRO: consumidor {consumidor!r} fora de gateway/keys.plan.yaml")
+    return gateway_url() + plano[consumidor]["caminho_mcp"]
+
+
 def ler_key(consumidor: str) -> str:
     arquivo = PASTA_KEYS / f"{consumidor}.key"
     if not arquivo.is_file():

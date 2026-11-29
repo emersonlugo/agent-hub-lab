@@ -73,6 +73,8 @@ def test_consumidor_so_leitura_nao_recebe_escrita(catalogo):
     assert permissoes["assistente"]["mcp_access_groups"] == ["escrita_loja", "leitura_catalogo", "leitura_loja"]
     assert permissoes["assistente"]["mcp_tool_permissions"]["loja_escrita"] == ["criar_pedido"]
     assert plano["consumidores"]["assistente"]["servidores"] == ["catalogo", "loja", "loja_escrita"]
+    assert plano["consumidores"]["assistente"]["caminho_mcp"] == "/catalogo,loja,loja_escrita/mcp"
+    assert plano["consumidores"]["lucy"]["caminho_mcp"] == "/catalogo,loja/mcp"
     # nomes sem prefixo: com prefixo o LiteLLM zera as tools do servidor (spike, item 3)
     for perm in permissoes.values():
         for tools in perm["mcp_tool_permissions"].values():

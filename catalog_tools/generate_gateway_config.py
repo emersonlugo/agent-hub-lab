@@ -272,6 +272,9 @@ def compilar(catalog: Path, catalog_no_container: str = "/catalog") -> tuple[dic
         plano["consumidores"][consumidor.nome] = {
             "key_alias": consumidor.nome,
             "servidores": sorted(tools_por_servidor),
+            # Rota com os servidores na URL: mesmas tools, prefixos e permissões que /mcp/, mas
+            # ~50 ms mais rápida por chamada no LiteLLM v1.110.4 (docs/FINDINGS.md, seção 10).
+            "caminho_mcp": "/" + ",".join(sorted(tools_por_servidor)) + "/mcp",
             "object_permission": {
                 "mcp_access_groups": sorted(grupos),
                 "mcp_tool_permissions": dict(sorted(tools_por_servidor.items())),

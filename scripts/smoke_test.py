@@ -26,7 +26,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent.conexao import conectar, headers_do_hub
-from scripts._comum import carregar_env, exigir, gateway_url, ler_key
+from scripts._comum import carregar_env, exigir, gateway_url, ler_key, url_mcp
 from scripts._idp import senha_de_teste, token_por_senha
 from scripts.auditar_keys import auditar_gateway
 
@@ -76,6 +76,16 @@ async def main() -> int:
             "loja-resumo_da_loja", "loja-meu_perfil", "loja_escrita-criar_pedido",
         }
         verificar(esperadas <= nomes, "tools/list traz as tools dos dois domínios, prefixadas", f"recebido {sorted(nomes)}")
+
+    async with conectar(url_mcp("assistente"), headers_do_hub(ler_key("assistente"), token_valido)) as rota:
+        nomes_rota = {t.name for t in (await rota.list_tools()).tools}
+    verificar(
+        nomes_rota == nomes,
+        "rota com servidores na URL (caminho_mcp) traz as mesmas tools que /mcp/",
+        f"{sorted(nomes_rota ^ nomes)}",
+    )
+
+    async with conectar(url, headers_do_hub(ler_key("assistente"), token_valido)) as hub:
 
         pets = await hub.call_tool("catalogo-listar_pets_por_status", {"status": "available"})
         try:
