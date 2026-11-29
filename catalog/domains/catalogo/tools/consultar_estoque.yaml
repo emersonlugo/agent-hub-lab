@@ -1,0 +1,19 @@
+apiVersion: agenthub/v1
+kind: Tool
+name: consultar_estoque
+description: >
+  Quantidade de pedidos da loja agrupada por situação (por exemplo placed,
+  approved, delivered). Use para perguntas sobre o movimento de pedidos; para
+  contar pets por situação, prefira listar_pets_disponiveis.
+access: read
+input: { type: object, properties: {} }
+request:
+  method: GET
+  url: "{env.PETSTORE_API}/store/inventory"
+  retries: 1
+errors:
+  "5xx": "O estoque está indisponível agora; use listar_pets_disponiveis para contar pets por situação."
+examples:
+  - name: estoque
+    input: {}
+    expect: { status: ok, shape: { type: object } }

@@ -1,0 +1,29 @@
+apiVersion: agenthub/v1
+kind: Tool
+name: buscar_pet_por_id
+description: >
+  Detalhes de um pet pelo id: nome, categoria, situação de venda e tags. Use
+  quando o cliente citar um pet específico ou antes de comprar um pet.
+access: read
+input:
+  type: object
+  required: [pet_id]
+  properties:
+    pet_id: { type: integer, minimum: 1, description: "Id do pet no catálogo." }
+request:
+  method: GET
+  url: "{env.PETSTORE_API}/pet/{input.pet_id}"
+  retries: 1
+response:
+  pick: "{id: id, nome: name, categoria: category.name, situacao: status, tags: tags[].name}"
+errors:
+  "404": "Pet não encontrado no catálogo."
+  "400": expose_upstream_message
+  "5xx": "O catálogo de pets está indisponível; tente de novo em instantes."
+examples:
+  - name: pet existente
+    input: { pet_id: 10 }
+    expect: { status: ok, shape: { required: [id, nome, situacao] } }
+  - name: pet inexistente
+    input: { pet_id: 987654321 }
+    expect: { status: error }

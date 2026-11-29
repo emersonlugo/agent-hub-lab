@@ -1,13 +1,13 @@
 # ARQUIVO GERADO por catalog_tools/generate_gateway_config.py — NÃO EDITE.
 # Fonte da verdade: catalog/. Para mudar, edite os manifestos e rode `make generate`.
 # Classificação de cada tool exposta pelo hub, pelo nome prefixado que o agente vê.
-# Serve para tools sem anotação MCP (o nível 0 do LiteLLM não gera readOnlyHint):
-# leitura roda direto; escrita, ou tool fora desta lista, pede confirmação.
+# Defesa em profundidade para os agentes: o runtime já anota cada tool (readOnlyHint),
+# e o agente roda direto só se nenhuma fonte disser escrita; fora da lista, pede confirmação.
 separador: '-'
 tools:
   catalogo-buscar_pet_por_id: leitura
   catalogo-consultar_estoque: leitura
-  catalogo-listar_pets_por_status: leitura
+  catalogo-listar_pets_disponiveis: leitura
   loja-meu_perfil: leitura
   loja-resumo_da_loja: leitura
   loja_escrita-criar_pedido: escrita

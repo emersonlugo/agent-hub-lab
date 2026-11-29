@@ -4,7 +4,7 @@
   x-customer-token (de quem é o dado).
 - Sem allow-list de nomes: usa o que o tools/list devolve. A política combina duas
   fontes: a anotação MCP (read_only_hint) e a política gerada do catálogo
-  (gateway/politica_de_tools.yaml), que cobre o nível 0, cujas tools chegam sem
+  (gateway/politica_de_tools.yaml), defesa em profundidade para tools que cheguem sem
   anotação. Roda direto só se alguma fonte disser leitura e nenhuma disser escrita.
 - Orçamento de passos e checagem mínima de proveniência dos números.
 

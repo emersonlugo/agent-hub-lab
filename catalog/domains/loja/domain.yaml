@@ -1,0 +1,16 @@
+apiVersion: agenthub/v1
+kind: Domain
+metadata:
+  name: loja
+  owner: time-loja
+  maintainer: time-plataforma-agentes
+spec:
+  description: Loja do cliente autenticado (perfil, resumo e pedidos).
+  baseUrlEnv: PETSTORE_API
+  identity: customer-token-required
+  defaults:
+    timeout_ms: 5000
+    max_response_bytes: 65536
+  rateLimit: { rps: 10 }
+  dataClassification: confidencial
+  slo: { availability: "99.5", p95LatencyMs: 2000 }

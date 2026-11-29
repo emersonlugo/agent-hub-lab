@@ -6,42 +6,33 @@ general_settings:
   require_key_mcp_access_defined: true
 mcp_servers:
   catalogo:
-    description: Catálogo público de pets da loja (somente leitura), gerado da spec OpenAPI curada.
-    url: https://petstore3.swagger.io/api/v3
-    spec_path: /catalog/catalogo/openapi.curated.yaml
-    auth_type: none
-    allowed_tools:
-    - buscar_pet_por_id
-    - consultar_estoque
-    - listar_pets_por_status
+    description: Catálogo público de pets da loja (somente leitura).
+    url: http://domain-adapters:8000/catalogo/mcp
+    transport: http
+    auth_type: bearer_token
+    auth_value: os.environ/ADAPTERS_SERVICE_TOKEN
     access_groups:
     - leitura_catalogo
     allow_all_keys: false
   loja:
-    description: Loja do cliente autenticado (perfil, resumo e pedidos), via adaptador de domínio.
+    description: Loja do cliente autenticado (perfil, resumo e pedidos).
     url: http://domain-adapters:8000/loja/mcp
     transport: http
     auth_type: bearer_token
     auth_value: os.environ/ADAPTERS_SERVICE_TOKEN
     extra_headers:
     - x-customer-token
-    allowed_tools:
-    - meu_perfil
-    - resumo_da_loja
     access_groups:
     - leitura_loja
     allow_all_keys: false
   loja_escrita:
-    description: Escritas do domínio loja. Loja do cliente autenticado (perfil, resumo e pedidos), via
-      adaptador de domínio.
+    description: Escritas do domínio loja. Loja do cliente autenticado (perfil, resumo e pedidos).
     url: http://domain-adapters:8000/loja_escrita/mcp
     transport: http
     auth_type: bearer_token
     auth_value: os.environ/ADAPTERS_SERVICE_TOKEN
     extra_headers:
     - x-customer-token
-    allowed_tools:
-    - criar_pedido
     access_groups:
     - escrita_loja
     allow_all_keys: false

@@ -1,7 +1,8 @@
 """Idempotência de escrita escopada por cliente.
 
-A chave do registro é (cliente, idempotency_key): dois clientes podem usar a
-mesma chave sem colidir, e um cliente não consegue "reprisar" o pedido de outro.
+A chave do registro é (escopo, idempotency_key). O Tool Runtime usa como escopo
+"<dominio>/<tool>/<sub do token>" (seção 4.5 da especificação): dois clientes podem
+usar a mesma chave sem colidir, e um cliente não consegue "reprisar" o pedido de outro.
 
 Duas implementações com a mesma interface (`executar`):
 - `Idempotencia` (aqui): em memória, para testes e desenvolvimento;

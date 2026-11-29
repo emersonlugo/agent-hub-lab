@@ -27,7 +27,7 @@ ESQUEMA = {"type": "object", "properties": {}}
 class HubFalso:
     def __init__(self) -> None:
         self.tools = [
-            Tool(name="catalogo-listar_pets_por_status", description="lista", input_schema=ESQUEMA),  # nível 0: sem anotação
+            Tool(name="catalogo-listar_pets_disponiveis", description="lista", input_schema=ESQUEMA),  # sem anotação
             Tool(name="loja-resumo_da_loja", description="resumo", input_schema=ESQUEMA, annotations=LEITURA),
             Tool(name="loja_escrita-criar_pedido", description="pedido", input_schema=ESQUEMA, annotations=ESCRITA),
         ]
@@ -41,7 +41,7 @@ class HubFalso:
         dados = {
             "loja-resumo_da_loja": {"estoque": {"sold": 3, "available": 7}},
             "loja_escrita-criar_pedido": {"pedido_id": 99, "replay": False},
-            "catalogo-listar_pets_por_status": [{"id": 1}],
+            "catalogo-listar_pets_disponiveis": [{"id": 1}],
         }[name]
         return CallToolResult(content=[TextContent(type="text", text=json.dumps(dados))], is_error=False)
 
@@ -107,21 +107,21 @@ async def test_escrita_executa_com_confirmacao():
 
 @pytest.mark.anyio
 async def test_tool_sem_anotacao_tambem_exige_confirmacao():
-    # Tools de nível 0 chegam sem annotations do LiteLLM: a política é conservadora.
+    # Tool sem annotations (ex.: MCP server de terceiro): a política é conservadora.
     hub = HubFalso()
-    llm = LLMRoteirizado([_chamada("catalogo-listar_pets_por_status", status="sold"), RespostaDoLLM("ok")])
+    llm = LLMRoteirizado([_chamada("catalogo-listar_pets_disponiveis", status="sold"), RespostaDoLLM("ok")])
     resposta = await responder("liste", hub, llm)
     assert hub.chamadas == [] and resposta.execucoes[0].executada is False
 
 
 @pytest.mark.anyio
 async def test_politica_do_catalogo_libera_leitura_sem_anotacao():
-    # nível 0: sem annotation, mas o catálogo garante que é GET
+    # sem annotation, mas o catálogo garante que é GET
     hub = HubFalso()
-    politica = {"catalogo-listar_pets_por_status": "leitura"}
-    llm = LLMRoteirizado([_chamada("catalogo-listar_pets_por_status", status="sold"), RespostaDoLLM("ok")])
+    politica = {"catalogo-listar_pets_disponiveis": "leitura"}
+    llm = LLMRoteirizado([_chamada("catalogo-listar_pets_disponiveis", status="sold"), RespostaDoLLM("ok")])
     resposta = await responder("liste", hub, llm, politica=politica)
-    assert hub.chamadas == ["catalogo-listar_pets_por_status"] and resposta.execucoes[0].executada is True
+    assert hub.chamadas == ["catalogo-listar_pets_disponiveis"] and resposta.execucoes[0].executada is True
 
 
 @pytest.mark.parametrize(

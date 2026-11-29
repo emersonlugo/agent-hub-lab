@@ -1,0 +1,16 @@
+apiVersion: agenthub/v1
+kind: Domain
+metadata:
+  name: catalogo
+  owner: time-catalogo
+  maintainer: time-catalogo
+spec:
+  description: Catálogo público de pets da loja (somente leitura).
+  baseUrlEnv: PETSTORE_API
+  identity: none
+  defaults:
+    timeout_ms: 5000
+    max_response_bytes: 65536
+  rateLimit: { rps: 20 }
+  dataClassification: publico
+  slo: { availability: "99.0", p95LatencyMs: 1500 }

@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import copy
 import socket
 from pathlib import Path
 
 import pytest
-import yaml
 
 RAIZ = Path(__file__).resolve().parent.parent
 CATALOG = RAIZ / "catalog"
-SPEC_CURADA = CATALOG / "catalogo" / "openapi.curated.yaml"
 
 
 _connect_original = socket.socket.connect
@@ -26,11 +23,6 @@ def _so_loopback(self, endereco):
 def sem_rede(monkeypatch):
     """Garante que nenhum teste fala com a internet (Petstore é sempre a falsa)."""
     monkeypatch.setattr(socket.socket, "connect", _so_loopback)
-
-
-@pytest.fixture
-def spec_curada() -> dict:
-    return copy.deepcopy(yaml.safe_load(SPEC_CURADA.read_text(encoding="utf-8")))
 
 
 @pytest.fixture

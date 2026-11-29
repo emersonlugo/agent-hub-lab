@@ -1,0 +1,38 @@
+apiVersion: agenthub/v1
+kind: Tool
+name: criar_pedido
+description: >
+  Cria um pedido de compra de um pet para o cliente autenticado. AÇÃO DE
+  ESCRITA: só chame depois de o cliente confirmar pet e quantidade. Repetir com
+  a mesma idempotency_key devolve o mesmo pedido (replay).
+access: write
+confirmation: required
+input:
+  type: object
+  required: [pet_id, quantidade, idempotency_key]
+  properties:
+    pet_id: { type: integer, minimum: 1, description: "Id do pet a comprar." }
+    quantidade: { type: integer, minimum: 1, maximum: 10, description: "Quantidade, de 1 a 10." }
+    idempotency_key:
+      type: string
+      minLength: 8
+      maxLength: 128
+      pattern: "^[A-Za-z0-9_.:-]+$"
+      description: "Chave única da intenção de compra; reutilize-a ao repetir a mesma chamada."
+idempotency:
+  key_from: input.idempotency_key
+  forward_header: Idempotency-Key
+request:
+  method: POST
+  url: "{env.PETSTORE_API}/store/order"
+  body: { petId: "{input.pet_id}", quantity: "{input.quantidade}", status: placed, complete: false }
+response:
+  pick: "{pedido_id: id, pet_id: petId, quantidade: quantity, situacao: status}"
+errors:
+  "400": expose_upstream_message
+  "5xx": "A loja está indisponível e o pedido NÃO foi criado; tente de novo com a mesma idempotency_key."
+examples:
+  - name: pedido simples
+    customer: theUser
+    input: { pet_id: 10, quantidade: 1, idempotency_key: exemplo-0001 }
+    expect: { status: ok, shape: { required: [pedido_id, pet_id, quantidade] } }

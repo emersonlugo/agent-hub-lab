@@ -1,4 +1,4 @@
-apiVersion: agenthub.stone/v1
+apiVersion: agenthub/v1
 kind: Consumer
 metadata:
   name: claude-code

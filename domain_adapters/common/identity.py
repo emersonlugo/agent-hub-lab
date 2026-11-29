@@ -1,6 +1,6 @@
 """Identidade do cliente: JWT do IdP (Keycloak no lab) no header x-customer-token.
 
-O adaptador valida o token sozinho, com a chave pública do IdP (JWKS):
+O Tool Runtime valida o token sozinho, com a chave pública do IdP (JWKS):
 - só RS256: `alg` vem do cabeçalho, mas só é aceito o que está na lista (nada de
   `none` nem HS256 com a chave pública);
 - `iss`, `aud`, `exp`, `iat` e `sub` obrigatórios; `aud` precisa ser o hub;
@@ -17,13 +17,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 import httpx
 import jwt
-from mcp.server.mcpserver import Context
-from mcp.server.mcpserver.exceptions import ToolError
 
 HEADER = "x-customer-token"
 # Mensagem única para qualquer falha: não dizemos ao chamador se o token faltou,
@@ -99,6 +96,18 @@ class ValidadorDeToken:
 
     async def validar(self, token: str | None) -> str:
         """Devolve o cliente (claim configurado) ou levanta IdentidadeInvalida."""
+        dados = await self.validar_claims(token)
+        cliente = dados.get(self.config.claim_cliente)
+        if not isinstance(cliente, str) or not cliente:
+            raise IdentidadeInvalida(f"token sem o claim {self.config.claim_cliente!r}")
+        return cliente
+
+    async def validar_claims(self, token: str | None) -> dict:
+        """Devolve os claims do token verificado (assinatura, iss, aud, exp) ou levanta IdentidadeInvalida.
+
+        Não exige o claim do cliente: no Tool Runtime, cada manifesto diz quais claims usa
+        ({token.<claim>}), e um claim ausente é recusado na montagem da requisição.
+        """
         if not token:
             raise IdentidadeInvalida("token ausente")
         try:
@@ -120,20 +129,7 @@ class ValidadorDeToken:
             )
         except jwt.PyJWTError as exc:
             raise IdentidadeInvalida(type(exc).__name__) from exc
-        cliente = dados.get(self.config.claim_cliente)
-        if not isinstance(cliente, str) or not cliente:
-            raise IdentidadeInvalida(f"token sem o claim {self.config.claim_cliente!r}")
-        return cliente
+        return dados
 
     async def fechar(self) -> None:
         await self._http.aclose()
-
-
-async def cliente_da_requisicao(ctx: Context, validador: ValidadorDeToken) -> str:
-    """Extrai o cliente do header da requisição MCP; erro de tool genérico se falhar."""
-    headers: Mapping[str, str] = ctx.headers or {}
-    try:
-        return await validador.validar(headers.get(HEADER))
-    except IdentidadeInvalida as exc:
-        log.info("token de cliente recusado: %s", exc)  # o motivo fica no log, nunca na resposta
-        raise ToolError(MENSAGEM_GENERICA) from None

@@ -1,13 +1,13 @@
 PY := .venv/bin/python
-SPEC := catalog/catalogo/openapi.curated.yaml
 
-.PHONY: install lint test test-integracao generate up keys audit login smoke claude-code bench down env
+.PHONY: install lint test test-integracao contract generate up reload keys audit login smoke claude-code bench down env
 
 install:
 	uv sync
 
+# as 12 regras do manifesto (docs/TOOL_MANIFEST_SPEC.md, seção 6) + gerados em dia
 lint:
-	$(PY) -m catalog_tools.lint_curated_spec $(SPEC)
+	$(PY) -m catalog_tools.lint
 	$(PY) -m catalog_tools.generate_gateway_config --check
 
 test:
@@ -16,6 +16,10 @@ test:
 # idempotência contra o Postgres do compose (precisa de `make up`)
 test-integracao: env
 	docker compose --profile testes run --rm --build testes-integracao
+
+# examples dos manifestos contra a Petstore pública (rede; fora do `make test`)
+contract:
+	$(PY) -m scripts.contrato
 
 generate:
 	$(PY) -m catalog_tools.generate_gateway_config
@@ -28,6 +32,10 @@ up: env generate
 	docker compose up -d --build --wait
 	docker compose restart mcp-gateway
 	docker compose up -d --wait
+
+# recarga a quente: o runtime relê o catálogo (SIGHUP); se aplicada, gateway e keys acompanham
+reload: env
+	$(PY) -m scripts.recarregar
 
 keys: env
 	$(PY) -m scripts.bootstrap_keys
@@ -46,7 +54,7 @@ smoke: env
 claude-code: env
 	./scripts/setup_claude_code.sh
 
-# latência de tools/call direto no adaptador vs via gateway, de dentro da rede do compose
+# latência de tools/call direto no Tool Runtime vs via gateway, de dentro da rede do compose
 bench: env
 	set -a; . ./.env; set +a; docker compose run --rm --no-deps --build \
 		-e GATEWAY_KEY="$$(cat .keys/assistente.key)" \
