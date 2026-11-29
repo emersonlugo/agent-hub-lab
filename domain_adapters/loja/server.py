@@ -103,6 +103,15 @@ def criar_servidor_loja(upstream: Upstream, segredo_identidade: str, idempotenci
         cliente = cliente_da_requisicao(ctx, segredo_identidade)
 
         async def criar() -> dict[str, Any]:
+            # Regra de negócio que a Petstore não aplica: só vende pet disponível.
+            # Fica dentro da operação: o replay de um pedido já criado não é barrado,
+            # e uma recusa não é memorizada (vale tentar de novo com a mesma chave).
+            try:
+                pet = await upstream.get(f"/pet/{pet_id}")
+            except NaoEncontrado:
+                raise ToolError(f"pet {pet_id} não existe") from None
+            if pet.get("status") != "available":
+                raise ToolError(f"pet {pet_id} não está disponível ({pet.get('status') or 'sem status'})")
             pedido = await upstream.post(
                 "/store/order",
                 {

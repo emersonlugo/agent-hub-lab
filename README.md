@@ -226,7 +226,9 @@ Todas estão medidas ou reproduzidas no container; os detalhes estão em `docs/F
 6. **Petstore pública é um sandbox compartilhado.** Os dados mudam a qualquer momento. Hoje
    `user1` não existe e `user2` está **sem nome**, então "qual é o meu nome" responde que o
    nome não está informado. Troque `CUSTOMER_SUB` (por exemplo, `theUser`) se o `user2` sumir.
-   `criar_pedido` de verdade grava nesse sandbox público.
+   `criar_pedido` de verdade grava nesse sandbox público. Ele recusa pet inexistente ou que
+   não esteja `available`, mas a checagem e a gravação não são atômicas: outro cliente pode
+   vender o pet entre as duas chamadas, porque a Petstore não oferece reserva.
 7. **Estado só em memória:** a idempotência dos pedidos se perde quando o adaptador reinicia.
    Em produção, seria Redis ou Postgres.
 8. **Token de cliente emitido pelo laboratório:** `scripts/make_customer_token.py` faz o papel

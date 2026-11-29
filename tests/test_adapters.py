@@ -146,6 +146,17 @@ async def test_criar_pedido_idempotente(adaptador, petstore):
 
 
 @pytest.mark.anyio
+async def test_criar_pedido_recusa_pet_indisponivel_ou_inexistente(adaptador, petstore):
+    pedidos_antes = len(petstore.pedidos)
+    async with conectar(f"{adaptador}/loja/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
+        vendido = await cliente.call_tool("criar_pedido", {"pet_id": 3, "quantidade": 1, "idempotency_key": "pet-vendido-01"})
+        inexistente = await cliente.call_tool("criar_pedido", {"pet_id": 999, "quantidade": 1, "idempotency_key": "pet-sumido-01"})
+    assert vendido.is_error is True and vendido.content[0].text.endswith("pet 3 não está disponível (sold)")
+    assert inexistente.is_error is True and inexistente.content[0].text.endswith("pet 999 não existe")
+    assert len(petstore.pedidos) == pedidos_antes  # nada foi gravado na origem
+
+
+@pytest.mark.anyio
 async def test_idempotencia_escopada_por_cliente(adaptador, petstore):
     args = {"pet_id": 2, "quantidade": 1, "idempotency_key": "chave-compartilhada"}
     async with conectar(f"{adaptador}/loja/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:

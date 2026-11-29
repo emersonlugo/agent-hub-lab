@@ -38,6 +38,9 @@ class PetstoreFalsa:
         if request.method == "GET" and caminho == "/pet/findByStatus":
             status = request.url.params.get("status")
             return httpx.Response(200, json=[p for p in PETS if p["status"] == status])
+        if request.method == "GET" and caminho.startswith("/pet/") and caminho.removeprefix("/pet/").isdigit():
+            pet = next((p for p in PETS if p["id"] == int(caminho.removeprefix("/pet/"))), None)
+            return httpx.Response(200, json=pet) if pet else httpx.Response(404, text="Pet not found")
         if request.method == "GET" and caminho.startswith("/user/"):
             usuario = USUARIOS.get(caminho.removeprefix("/user/"))
             return httpx.Response(200, json=usuario) if usuario else httpx.Response(404, text="User not found")
