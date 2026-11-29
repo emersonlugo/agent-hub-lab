@@ -8,6 +8,12 @@ Data da pesquisa: 2026-11-29. Versões testadas:
 | SDK MCP Python | `mcp==2.3.0` |
 | Claude Code | 2.1.332 |
 | Petstore v3 | spec `1.0.27`, OpenAPI `3.0.4` |
+| jsonschema / jmespath (Tool Runtime) | `4.26.0` / `1.1.0` |
+| ContextForge (spike) | `ghcr.io/ibm/mcp-context-forge:v1.1.1` |
+
+> **Atualização (seção 12):** o nível 0 (`spec_path` do LiteLLM) foi trocado pelo Tool
+> Runtime declarativo (`docs/TOOL_MANIFEST_SPEC.md`). As seções 1 a 11 ficam como histórico
+> do spike; a seção 12 diz o que mudou e o que foi medido de novo.
 
 ## 1. API pública
 
@@ -465,3 +471,110 @@ antigo em cache, passou a validar os tokens novos sem reinício (rotação real)
 - `claude mcp get` → `✔ Connected`;
 - numa sessão nova (`claude -p`, fora do repositório), listou as 5 tools e respondeu
   "John James".
+
+## 12. Tool Runtime declarativo (troca do nível 0)
+
+Cada tool agora é um manifesto YAML (`catalog/domains/<dominio>/tools/*.yaml`) que descreve
+uma chamada HTTP; o que não cabe em uma chamada vai para um `handler` Python. O serviço
+`domain-adapters` virou o runtime: executa os manifestos e expõe `/<dominio>/mcp` e
+`/<dominio>_escrita/mcp`. O LiteLLM continua como gateway, agora só com servidores por URL.
+Especificação e decisões (D1 a D16): `docs/TOOL_MANIFEST_SPEC.md`.
+
+### 12.1 Limitações do nível 0: o que foi resolvido
+
+| Limitação do nível 0 (LiteLLM `spec_path`) | Agora | Como | Prova |
+|---|---|---|---|
+| Schema raso: `enum` e limites descartados | **resolvida** | o `input` do manifesto é publicado inteiro no `tools/list` (com `additionalProperties: false`) e validado com jsonschema 2020-12 | smoke: `enum` de `situacao` e `minimum/maximum` de `quantidade` **no schema que o gateway devolve**; Claude Code leu os mesmos valores |
+| `summary` sobrepondo `description` | **resolvida** | só existe `description`, escrita para o LLM, com 60+ caracteres (regra 9) | lint |
+| Tools sem anotações | **resolvida** | `access` vira `ToolAnnotations` (`read_only_hint`, `idempotent_hint`, `destructive_hint` em DELETE) | smoke e `tests/test_runtime.py` |
+| Parâmetros de header não enviados | **resolvida** | `request.headers`, com `{secret.*}` só ali (regra 7) | `test_segredo_vai_so_no_header` |
+| `0` e `false` sumindo da query | **resolvida** | placeholder ausente omite; `0`/`false` são enviados | `test_query_envia_zero_e_false_e_omite_ausentes` |
+| Corpo de erro descartado | **resolvida** | `errors` por código ou faixa, `expose_upstream_message` (só a mensagem, cortada em 300 caracteres) e mensagens padrão | `test_mapeamento_de_erros` |
+| Resposta sem recorte | **resolvida** | `pick` (JMESPath), `max_items` e `max_response_bytes`, com `truncated` e `omitidos` | `test_pick_e_max_items...`; o Claude Code relatou "deixou 7 de fora" |
+| Identidade impossível de tirar do token | **resolvida** | `{token.<claim>}` só de token **verificado**; nome de identidade proibido no input (regra 4) | smoke: JWT forjado e usuário sem cadastro recebem "cliente não autenticado" |
+
+O que **não** foi resolvido continua no README (limitações), por exemplo o hop de ~+50 ms
+do gateway (seção 10).
+
+### 12.2 O LiteLLM repassa o que o runtime publica
+
+Conferido no compose (`ghcr.io/berriai/litellm:v1.110.4`, servidores por URL, rota
+`/catalogo,loja,loja_escrita/mcp`):
+- **schema:** `tools/list` traz o `inputSchema` completo (`enum`, `default`,
+  `minimum`/`maximum`, `minLength`, `pattern`, `description` por campo, `additionalProperties`);
+- **anotações:** chegam como o runtime gerou (`read_only_hint`, `destructive_hint`,
+  `idempotent_hint`, `open_world_hint`);
+- **resultado:** `structuredContent` e `isError` passam intactos;
+- **erro de validação:** chega como texto:
+  ``argumentos inválidos: `situacao` deve ser um de: available, pending, sold``.
+
+### 12.3 Recarga a quente no ambiente real
+
+`make reload` (`scripts/recarregar.py`) roda nesta ordem:
+1. SIGHUP no runtime;
+2. espera o `/healthz` registrar a recarga;
+3. regenera `gateway/`;
+4. `POST /key/update` de cada key, que mantém a mesma key e troca as permissões.
+
+| Passo | Resultado |
+|---|---|
+| Manifesto novo `catalogo/listar_pets_reservados` | aplicado em ~1,8 s; o gateway **não reiniciou** (config igual) e o runtime também não (`StartedAt` igual); a key `lucy` já listou e chamou `catalogo-listar_pets_reservados` pelo gateway, e `make audit` deu OK |
+| Manifesto inválido (`username` no input, URL fora da base, descrição curta) | recusado com as regras 4, 6 e 9 e a dica de cada uma; o runtime seguiu no catálogo anterior e a tool nova continuou respondendo |
+| Manifestos removidos + `make reload` | volta ao catálogo do repositório |
+
+Descobertas:
+- o LiteLLM **não guarda em cache** o `tools/list` dos servidores por URL, e a tool nova
+  apareceu na hora;
+- o `POST /key/update` com `object_permission` atualiza as permissões de MCP sem trocar a key;
+  o Claude Code e o agente não precisam de nada.
+
+O `docker compose kill -s HUP` imprime "Killing/Killed", mas só manda o sinal.
+
+### 12.4 Teste de contrato contra a Petstore pública
+
+`make contract` (2026-11-29): **7/8 exemplos OK**.
+
+| Tool | Exemplo | Resultado |
+|---|---|---|
+| `buscar_pet_por_id` | pet 10 / pet inexistente | OK / OK ("Pet não encontrado no catálogo.") |
+| `listar_pets_disponiveis` | disponíveis / vendidos | OK / OK |
+| `consultar_estoque` | estoque | **FALHOU**: `GET /store/inventory` responde **500 em 5 de 5 tentativas** hoje; a mensagem mapeada chegou certa |
+| `criar_pedido` | pedido simples | OK |
+| `meu_perfil` | `theUser` | OK ("John James") |
+| `resumo_da_loja` | padrão | OK, com `estoque_por_situacao: null` e `aviso` (o handler tolera o 500 do estoque) |
+
+A falha é do sandbox, não do runtime: o contrato existe para mostrar isso.
+
+Outras descobertas da Petstore pública:
+- `POST /store/order` sem `id` devolve **`id: 0`** em todo pedido, então `pedido_id` não
+  identifica o pedido;
+- os pets 1 a 5 sumiram (404); o 10 existe;
+- `GET /user/<inexistente>` devolveu **500**, não 404 (visto no spike).
+
+### 12.5 Latência (`make bench`, dentro do compose)
+
+| Cenário | Tool | Direto no runtime p50 / p95 | Via gateway p50 / p95 | Hop p50 |
+|---|---|---|---|---|
+| sem upstream (passo 3 recusa) | `loja-meu_perfil` | 2,8 / 5,9 ms | 51,7 / 74,1 ms | **+48,9 ms** |
+| sem upstream (passo 2 recusa) | `catalogo-listar_pets_disponiveis` | 3,2 / 3,9 ms | 57,8 / 141,4 ms | +54,6 ms |
+| com upstream (1 chamada) | `catalogo-listar_pets_disponiveis` | 152,2 / 170,3 ms | 205,5 / 228,4 ms | +53,3 ms |
+| com upstream (handler, 2 chamadas) | `loja-resumo_da_loja` | 299,7 / 305,0 ms | 349,3 / 430,5 ms | +49,6 ms |
+
+O runtime custa ~3 ms por chamada sem rede, igual ao adaptador antigo; o hop do gateway
+(~+50 ms) não mudou (seção 10). O ingress acrescenta de -9 a +5 ms, dentro do ruído.
+
+### 12.6 Claude Code
+
+Numa sessão nova do Claude Code (`claude -p`, fora do repositório, `make claude-code` com
+`headersHelper`):
+- **tools:** listou as 5 da key `claude-code`, sem escrita;
+- **schema:** leu do schema `situacao` ∈ {available, pending, sold} (padrão `available`) e
+  `limite` de 1 a 20 (padrão 5);
+- **pets vendidos:** respondeu 27, avisando que a lista veio cortada em 20 (`omitidos: 7`);
+- **cadastro:** respondeu "John James".
+
+### 12.7 Build vs buy
+
+O spike do IBM ContextForge v1.1.1 está em `docs/SPIKE_CONTEXTFORGE.md`. Ele atende
+nativamente schema, anotações e permissões, mas não atende identidade do token nem
+idempotência; erros e projeção atendem só em parte. Recomendação: manter o runtime próprio.

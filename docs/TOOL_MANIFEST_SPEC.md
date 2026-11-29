@@ -345,3 +345,38 @@ examples:
     input: {}
     expect: { status: ok, shape: { required: [estoque_por_situacao] } }
 ```
+
+## Decisões
+
+Desvios e detalhes decididos na implementação (branch `feat/tool-runtime`), com a
+justificativa. Onde esta seção e o texto acima divergirem, vale esta seção.
+
+| # | Decisão | Por quê |
+|---|---|---|
+| D1 | Os manifestos da loja usam `{token.cliente}`, não `{token.sub}`. A idempotência continua escopada pelo `sub` verificado. | No Keycloak do lab, o `sub` é um UUID do IdP, e o usuário da Petstore vem do claim `cliente` (atributo editável só pelo admin; ver FINDINGS, seção 11). A seção 4.2 já permite `{token.<claim>}`. Sobrescrever o `sub` no IdP seria má prática: ele deve ser estável e pertencer ao IdP. O `hub import-openapi` continua gerando `{token.sub}` com `# REVISAR`. |
+| D2 | Cada domínio vira até **dois** MCP servers: `/<dominio>/mcp` (tools `read`) e `/<dominio>_escrita/mcp` (tools `write`). No gateway, cada um tem o seu access group (`leitura_<d>`, `escrita_<d>`). | Privilégio mínimo (FINDINGS, seções 3 e 8.3): no LiteLLM, uma key que tem só o grupo enxerga **todas** as tools do servidor. Com a escrita num servidor separado, uma key de leitura não alcança escrita nem por erro de configuração. |
+| D3 | A config do gateway não lista tools (`allowed_tools`). `make reload` = SIGHUP no runtime + plano de keys regenerado + `POST /key/update` (mesma key). Reinicia o gateway só se a config mudar, ou seja, se surgir um servidor novo. | O `allowed_tools` existia porque o `spec_path` carregava a spec inteira. Agora o runtime é a fonte das tools, e o LiteLLM só lê a config na partida. Assim, uma tool nova aparece sem reiniciar nada (FINDINGS, seção 12). As permissões por tool continuam nas keys (`mcp_tool_permissions`). |
+| D4 | O runtime aplica os `default` de primeiro nível do `input` antes de validar e montar. | O schema publica o `default` ao LLM, e ele deve valer de fato. Sem isso, `situacao` ausente omitiria o parâmetro, e a API decidiria sozinha. |
+| D5 | O `structuredContent` é sempre um objeto. Um dict projetado vai como está; uma lista vai em `{"itens": [...]}`; outro valor vai em `{"valor": ...}`. O corte acrescenta `truncated: true` e `omitidos: N`. O `empty_message` vai em `mensagem`. Uma escrita acrescenta `replay` (true ou false). | O MCP define `structuredContent` como objeto. Os `examples` conferem o valor projetado **antes** desse envelope. |
+| D6 | Num domínio `identity: customer-token-required`, o token do cliente é verificado em **toda** tool, inclusive handlers e tools sem `{token.*}`. | Fecha por padrão. A escrita da loja não usa `{token.*}` no body, mas precisa do `sub` para escopar a idempotência. E um domínio com dono não deve atender anônimos. |
+| D7 | `max_response_bytes` vale para o resultado serializado. Uma lista é cortada item a item até caber; um objeto acima do limite vira erro ("refine a consulta"). Um corpo bruto acima de 8 MiB nem é lido. | Cortar um objeto no meio quebraria o JSON. Cortar a lista mantém itens inteiros e avisa o corte. |
+| D8 | No path, o valor não pode conter `/`, `.`, `\` nem caractere de controle, e não pode ser vazio; ele é URL-encoded por inteiro. | É a leitura literal da 4.2 (o ponto é proibido em qualquer posição), mais a barra invertida e caracteres de controle. |
+| D9 | O store de idempotência do lab é o **Postgres** (`IdempotenciaPostgres`), com o escopo `"<dominio>/<tool>/<sub>"`. O de memória fica para os testes e para o `make contract`. A impressão dos argumentos exclui a própria chave. | O store persistente já existia, seguro entre réplicas (FINDINGS, seção 9). A 4.5 permite store plugável. |
+| D10 | Regras extras do lint, encaixadas na regra mais próxima (ver tabela abaixo). | Fecham brechas da mesma família sem criar regras novas. |
+| D11 | `expose_upstream_message` sem mensagem extraível segue para o próximo nível da busca (faixa, depois padrão). `text/plain` conta como mensagem, e um `detail` em lista (formato FastAPI) também. Redirecionamentos não são seguidos: 3xx é erro. | Nunca devolver o corpo inteiro nem uma mensagem vazia. |
+| D12 | Handlers: `ctx.http` aceita só caminho relativo à base do domínio (`/recurso`) e aplica o timeout, o rate limit e o circuit breaker do domínio. Erros HTTP usam o `errors` da tool. Segredos via `ctx.segredo(nome)`. O resultado do handler passa pelo mesmo `response` (pick, max_items e bytes). Pode ser `async` ou não. | Mesmo isolamento e mesmo contrato de saída das tools declarativas. "URL só para a base do próprio domínio" vale também para código. |
+| D13 | Cofre de segredos do lab = variáveis `AGENTHUB_SECRET_<NOME>` do runtime. | É o mais simples para um lab. Em produção, o cofre real (Vault, Secrets Manager) entra pelo mesmo `Mapping`. |
+| D14 | Recarga por sinal (SIGHUP, via `make reload`), não por file watcher. Um handler alterado é importado de novo; um que não mudou mantém o módulo. | Sem dependência nova, e o mesmo mecanismo serve ao CD ("recebe um sinal do CD", seção 7). |
+| D15 | Rate limit (token bucket com capacidade `rps`) e circuit breaker (5 falhas seguidas abrem por 30 s; depois, meio-aberto) ficam em memória, **por réplica**. | "Simples e documentado": com N réplicas, o limite efetivo é N × rps. |
+| D16 | `apiVersion: agenthub/v1` também em `Consumer`. Os exemplos de domínio com identidade exigem `customer`, que no contrato vira os claims `sub` e `cliente`. | Um só `apiVersion` no catálogo. O contrato testa a API do domínio, não o IdP. |
+
+Regras extras do lint (D10):
+
+| Regra | Também reprova |
+|---|---|
+| 1 | arquivo com nome diferente do `name`; `{input.*}` ou `{token.*}` em `headers`; placeholder desconhecido; `input.additionalProperties` diferente de `false`; consumidor com domínio inexistente; domínio sem tools; servidor de escrita que colide com outro domínio |
+| 2 | `read` com `body`; `write` com GET |
+| 3 | `write` com `retries`; `key_from` apontando para campo que não é string com `minLength` >= 8, ou que não está em `required` |
+| 6 | `{env.*}` fora do início da `url`; `url` em que, depois da base, não vem `/` (ex.: `{env.X}.evil.com`) |
+| 10 | exemplo cujo `input` não passa no schema; `expect.shape` inválido; exemplo sem `customer` em domínio com identidade |
+| 11 | handler fora do domínio ou função inexistente (checado com `ast`, sem importar) |
