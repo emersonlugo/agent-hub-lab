@@ -133,6 +133,9 @@ cp .mcp.json.example .mcp.json && claude
 
 Para remover: `claude mcp remove agent-hub -s user`.
 
+> `make keys` e `docker compose down -v` recriam ou apagam as keys. Depois deles, rode
+> `make claude-code` de novo, senão o Claude Code fica com uma key inválida.
+
 ## Agente de exemplo
 
 `agent/assistente.py` é um MCP client mais um loop com qualquer LLM compatível com OpenAI.
