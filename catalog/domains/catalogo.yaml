@@ -1,0 +1,20 @@
+apiVersion: agenthub.stone/v1
+kind: McpServer
+metadata:
+  name: catalogo
+  owner: time-catalogo
+  maintainer: time-catalogo
+spec:
+  level: 0
+  description: Catálogo público de pets da loja (somente leitura), gerado da spec OpenAPI curada.
+  dataClassification: publico
+  slo:
+    availability: "99.0%"
+    latencyP95Ms: 1500
+  upstream:
+    baseUrl: https://petstore3.swagger.io/api/v3
+    # relativo à pasta catalog/
+    openapi: catalogo/openapi.curated.yaml
+  identity: none
+  auth:
+    type: none

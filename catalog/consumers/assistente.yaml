@@ -1,0 +1,14 @@
+apiVersion: agenthub.stone/v1
+kind: Consumer
+metadata:
+  name: assistente
+  owner: time-plataforma-agentes
+spec:
+  description: Agente de exemplo (agent/assistente.py); pode criar pedidos com confirmação.
+  domains:
+    - name: catalogo
+      access: read
+      approvedBy: time-catalogo
+    - name: loja
+      access: write
+      approvedBy: time-loja

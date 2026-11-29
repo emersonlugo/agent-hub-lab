@@ -1,0 +1,14 @@
+apiVersion: agenthub.stone/v1
+kind: Consumer
+metadata:
+  name: lucy
+  owner: time-atendimento
+spec:
+  description: Assistente de atendimento; consumidor só-leitura.
+  domains:
+    - name: catalogo
+      access: read
+      approvedBy: time-catalogo
+    - name: loja
+      access: read
+      approvedBy: time-loja

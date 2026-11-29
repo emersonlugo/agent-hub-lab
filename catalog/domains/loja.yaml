@@ -1,0 +1,25 @@
+apiVersion: agenthub.stone/v1
+kind: McpServer
+metadata:
+  name: loja
+  owner: time-loja
+  maintainer: time-plataforma-agentes
+spec:
+  level: 1
+  description: Loja do cliente autenticado (perfil, resumo e pedidos), via adaptador de domínio.
+  dataClassification: confidencial
+  slo:
+    availability: "99.5%"
+    latencyP95Ms: 2000
+  endpoint: http://domain-adapters:8000/loja/mcp
+  identity: customer-token-required
+  auth:
+    type: bearer_token
+    secretEnv: ADAPTERS_SERVICE_TOKEN
+  tools:
+    - name: resumo_da_loja
+      access: read
+    - name: meu_perfil
+      access: read
+    - name: criar_pedido
+      access: write
