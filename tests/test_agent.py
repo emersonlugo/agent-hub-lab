@@ -8,7 +8,16 @@ from types import SimpleNamespace
 import pytest
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 
-from agent.assistente import ChamadaDeTool, RespostaDoLLM, numeros_sem_origem, responder
+from agent.assistente import (
+    ChamadaDeTool,
+    RespostaDoLLM,
+    carregar_politica,
+    exige_confirmacao,
+    numeros_sem_origem,
+    responder,
+)
+
+from .conftest import RAIZ
 
 LEITURA = ToolAnnotations(read_only_hint=True)
 ESCRITA = ToolAnnotations(read_only_hint=False)
@@ -20,7 +29,7 @@ class HubFalso:
         self.tools = [
             Tool(name="catalogo-listar_pets_por_status", description="lista", input_schema=ESQUEMA),  # nível 0: sem anotação
             Tool(name="loja-resumo_da_loja", description="resumo", input_schema=ESQUEMA, annotations=LEITURA),
-            Tool(name="loja-criar_pedido", description="pedido", input_schema=ESQUEMA, annotations=ESCRITA),
+            Tool(name="loja_escrita-criar_pedido", description="pedido", input_schema=ESQUEMA, annotations=ESCRITA),
         ]
         self.chamadas: list[str] = []
 
@@ -31,7 +40,7 @@ class HubFalso:
         self.chamadas.append(name)
         dados = {
             "loja-resumo_da_loja": {"estoque": {"sold": 3, "available": 7}},
-            "loja-criar_pedido": {"pedido_id": 99, "replay": False},
+            "loja_escrita-criar_pedido": {"pedido_id": 99, "replay": False},
             "catalogo-listar_pets_por_status": [{"id": 1}],
         }[name]
         return CallToolResult(content=[TextContent(type="text", text=json.dumps(dados))], is_error=False)
@@ -71,11 +80,11 @@ async def test_sem_alerta_quando_numeros_tem_origem():
 async def test_escrita_nao_executa_sem_confirmacao():
     hub = HubFalso()
     llm = LLMRoteirizado([
-        _chamada("loja-criar_pedido", pet_id=1, quantidade=1, idempotency_key="abc-12345"),
+        _chamada("loja_escrita-criar_pedido", pet_id=1, quantidade=1, idempotency_key="abc-12345"),
         RespostaDoLLM("Não criei o pedido porque você não confirmou."),
     ])
     resposta = await responder("compre o pet 1", hub, llm)  # confirmar padrão: nega
-    assert "loja-criar_pedido" not in hub.chamadas
+    assert "loja_escrita-criar_pedido" not in hub.chamadas
     assert resposta.execucoes[0].executada is False
     retorno_ao_llm = llm.mensagens_vistas[1][-1]
     assert retorno_ao_llm["role"] == "tool" and "não confirmou" in retorno_ao_llm["content"]
@@ -90,9 +99,9 @@ async def test_escrita_executa_com_confirmacao():
         pedidos_confirmados.append(nome)
         return True
 
-    llm = LLMRoteirizado([_chamada("loja-criar_pedido", pet_id=1), RespostaDoLLM("Pedido 99 criado.")])
+    llm = LLMRoteirizado([_chamada("loja_escrita-criar_pedido", pet_id=1), RespostaDoLLM("Pedido 99 criado.")])
     resposta = await responder("compre o pet 1", hub, llm, confirmar)
-    assert pedidos_confirmados == ["loja-criar_pedido"] and hub.chamadas == ["loja-criar_pedido"]
+    assert pedidos_confirmados == ["loja_escrita-criar_pedido"] and hub.chamadas == ["loja_escrita-criar_pedido"]
     assert resposta.alertas == []
 
 
@@ -103,6 +112,42 @@ async def test_tool_sem_anotacao_tambem_exige_confirmacao():
     llm = LLMRoteirizado([_chamada("catalogo-listar_pets_por_status", status="sold"), RespostaDoLLM("ok")])
     resposta = await responder("liste", hub, llm)
     assert hub.chamadas == [] and resposta.execucoes[0].executada is False
+
+
+@pytest.mark.anyio
+async def test_politica_do_catalogo_libera_leitura_sem_anotacao():
+    # nível 0: sem annotation, mas o catálogo garante que é GET
+    hub = HubFalso()
+    politica = {"catalogo-listar_pets_por_status": "leitura"}
+    llm = LLMRoteirizado([_chamada("catalogo-listar_pets_por_status", status="sold"), RespostaDoLLM("ok")])
+    resposta = await responder("liste", hub, llm, politica=politica)
+    assert hub.chamadas == ["catalogo-listar_pets_por_status"] and resposta.execucoes[0].executada is True
+
+
+@pytest.mark.parametrize(
+    ("anotacoes", "na_politica", "pede"),
+    [
+        (None, None, True),  # nenhuma fonte
+        (None, "leitura", False),  # só a política, leitura
+        (None, "escrita", True),
+        (LEITURA, None, False),  # só a anotação
+        (ESCRITA, None, True),
+        (LEITURA, "escrita", True),  # fontes em desacordo: vence a cautela
+        (ESCRITA, "leitura", True),
+        (LEITURA, "leitura", False),
+    ],
+)
+def test_exige_confirmacao_combina_anotacao_e_politica(anotacoes, na_politica, pede):
+    tool = Tool(name="x-y", description="d", input_schema=ESQUEMA, annotations=anotacoes)
+    politica = {"x-y": na_politica} if na_politica else {"outra-tool": "leitura"}
+    assert exige_confirmacao(tool, politica) is pede
+
+
+def test_politica_gerada_cobre_o_nivel_0():
+    politica = carregar_politica(RAIZ / "gateway" / "politica_de_tools.yaml")
+    assert politica["catalogo-consultar_estoque"] == "leitura"
+    assert politica["loja_escrita-criar_pedido"] == "escrita"
+    assert carregar_politica(RAIZ / "nao-existe.yaml") == {}
 
 
 @pytest.mark.anyio

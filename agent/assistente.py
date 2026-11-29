@@ -2,8 +2,10 @@
 
 - Conecta no gateway com dois headers: x-litellm-api-key (quem chama) e
   x-customer-token (de quem é o dado).
-- Sem allow-list de nomes: usa o que o tools/list devolve. A política vem da
-  anotação: tool sem read_only_hint verdadeiro exige confirmação.
+- Sem allow-list de nomes: usa o que o tools/list devolve. A política combina duas
+  fontes: a anotação MCP (read_only_hint) e a política gerada do catálogo
+  (gateway/politica_de_tools.yaml), que cobre o nível 0, cujas tools chegam sem
+  anotação. Roda direto só se alguma fonte disser leitura e nenhuma disser escrita.
 - Orçamento de passos e checagem mínima de proveniência dos números.
 
 Uso: python -m agent.assistente "quantos pets estão vendidos?"
@@ -17,8 +19,9 @@ import json
 import os
 import re
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 SISTEMA = (
@@ -77,9 +80,24 @@ async def negar_sempre(_nome: str, _argumentos: dict[str, Any]) -> bool:
     return False
 
 
-def exige_confirmacao(tool: Any) -> bool:
+def carregar_politica(caminho: Path) -> dict[str, str]:
+    """Lê gateway/politica_de_tools.yaml: nome prefixado -> leitura|escrita. Sem arquivo, vazio."""
+    import yaml
+
+    if not caminho.is_file():
+        return {}
+    return dict((yaml.safe_load(caminho.read_text(encoding="utf-8")) or {}).get("tools") or {})
+
+
+def exige_confirmacao(tool: Any, politica: Mapping[str, str] | None = None) -> bool:
+    fontes: list[bool] = []  # True = a fonte diz que é leitura
     anotacoes = getattr(tool, "annotations", None)
-    return not (anotacoes is not None and anotacoes.read_only_hint is True)
+    if anotacoes is not None and anotacoes.read_only_hint is not None:
+        fontes.append(anotacoes.read_only_hint)
+    if politica and tool.name in politica:
+        fontes.append(politica[tool.name] == "leitura")
+    # sem fonte nenhuma, ou com fontes em desacordo: pede confirmação
+    return not (fontes and all(fontes))
 
 
 def _para_openai(tool: Any) -> dict:
@@ -120,6 +138,7 @@ async def responder(
     llm: LLM,
     confirmar: Confirmar = negar_sempre,
     max_passos: int = 6,
+    politica: Mapping[str, str] | None = None,
 ) -> Resposta:
     tools = {t.name: t for t in (await hub.list_tools()).tools}
     definicoes = [_para_openai(t) for t in tools.values()]
@@ -149,7 +168,7 @@ async def responder(
             erro = False
             if tool is None:
                 conteudo, executada = f"tool {chamada.nome!r} não existe", False
-            elif exige_confirmacao(tool) and not await confirmar(chamada.nome, chamada.argumentos):
+            elif exige_confirmacao(tool, politica) and not await confirmar(chamada.nome, chamada.argumentos):
                 conteudo, executada = "execução não autorizada: o usuário não confirmou esta ação", False
             else:
                 resultado = await hub.call_tool(chamada.nome, chamada.argumentos)
@@ -191,7 +210,7 @@ async def confirmar_no_terminal(nome: str, argumentos: dict[str, Any]) -> bool:
 
 async def _main(argv: list[str] | None = None) -> int:
     from agent.conexao import conectar, headers_do_hub
-    from scripts._comum import carregar_env, exigir, gateway_url, ler_key
+    from scripts._comum import RAIZ, carregar_env, exigir, gateway_url, ler_key
 
     carregar_env()
     parser = argparse.ArgumentParser(description="agente de exemplo do Agent Hub")
@@ -208,9 +227,10 @@ async def _main(argv: list[str] | None = None) -> int:
         exigir("IDENTITY_HMAC_SECRET")
         token = emitir_token(os.environ.get("CUSTOMER_SUB", "user2"), os.environ["IDENTITY_HMAC_SECRET"], 3600)
 
+    politica = carregar_politica(Path(os.environ.get("POLITICA_DE_TOOLS", RAIZ / "gateway" / "politica_de_tools.yaml")))
     llm = LLMOpenAI(os.environ["LLM_BASE_URL"], os.environ["LLM_API_KEY"], os.environ["LLM_MODEL"])
     async with conectar(f"{gateway_url()}/mcp/", headers_do_hub(ler_key(args.consumidor), token)) as hub:
-        resposta = await responder(args.pergunta, hub, llm, confirmar_no_terminal, args.max_passos)
+        resposta = await responder(args.pergunta, hub, llm, confirmar_no_terminal, args.max_passos, politica)
     print(resposta.texto)
     for execucao in resposta.execucoes:
         situacao = "executada" if execucao.executada else "ERRO na tool" if execucao.erro else "NÃO executada"
