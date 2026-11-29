@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img alt="AI Agent System → LiteLLM (AI Gateway · MCP) → MCP Tools (catalogo, loja, loja_escrita) → Domain Systems (Catálogo de pets, Loja)" src="docs/images/agent-hub-litellm.svg" width="100%">
+  <img alt="AI Agent System → LiteLLM (AI Gateway · MCP) → MCP Tools (catalogo, loja, loja_escrita) → Domain Systems (Catálogo de pets, Loja)" src="docs/images/agent-hub-litellm.png" width="100%">
 </p>
 
 Laboratório executável da proposta de **Agent Hub**. Os times de domínio publicam MCP
@@ -62,8 +62,7 @@ medido em [`docs/FINDINGS.md`](docs/FINDINGS.md).
 > Projeto independente, sem afiliação com a BerriAI nem endosso dela. LiteLLM e seu logo
 > pertencem aos respectivos donos e aparecem aqui só para indicar a tecnologia sobre a qual
 > o projeto foi construído. O logo do topo é carregado do repositório oficial, na tag
-> v1.110.4. O ícone do trem no diagrama (`docs/images/agent-hub-litellm.svg`) foi recortado
-> desse mesmo logo oficial; o restante do diagrama é original deste projeto.
+> v1.110.4.
 
 ## Arquitetura
 
