@@ -1,7 +1,27 @@
-# Agent Hub Lab
+<p align="center">
+  <a href="https://github.com/BerriAI/litellm">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BerriAI/litellm/v1.110.4/ui/litellm-dashboard/public/assets/logos/litellm_logo_dark.png">
+      <img alt="LiteLLM" src="https://raw.githubusercontent.com/BerriAI/litellm/v1.110.4/ui/litellm-dashboard/public/assets/logos/litellm_logo.png" width="340">
+    </picture>
+  </a>
+</p>
+
+<h1 align="center">Agent Hub Lab</h1>
+
+<p align="center"><b>AI Gateway de MCP construído sobre o LiteLLM</b></p>
+
+<p align="center">
+  <a href="https://github.com/BerriAI/litellm"><img alt="Powered by LiteLLM v1.110.4" src="https://img.shields.io/badge/powered%20by-LiteLLM%20v1.110.4-1F23C4?style=for-the-badge"></a>
+  <a href="https://modelcontextprotocol.io"><img alt="MCP Streamable HTTP" src="https://img.shields.io/badge/MCP-Streamable%20HTTP-111111?style=for-the-badge"></a>
+  <a href="https://www.keycloak.org"><img alt="Keycloak 26.8.1" src="https://img.shields.io/badge/IdP-Keycloak%2026.8.1-4D4D4D?style=for-the-badge&logo=keycloak&logoColor=white"></a>
+  <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white">
+  <img alt="Docker Compose" src="https://img.shields.io/badge/Docker%20Compose-pronto-2496ED?style=for-the-badge&logo=docker&logoColor=white">
+</p>
 
 Laboratório executável da proposta de **Agent Hub**. Os times de domínio publicam MCP
-servers uma vez, e qualquer agente os consome por um **gateway MCP**: um LiteLLM numa
+servers uma vez, e qualquer agente os consome por um **AI Gateway de MCP**: o
+[LiteLLM](https://github.com/BerriAI/litellm) (`ghcr.io/berriai/litellm:v1.110.4`) numa
 instância dedicada a MCP, separada do LiteLLM usado para modelos.
 
 O laboratório prova, rodando de verdade:
@@ -16,6 +36,28 @@ O laboratório prova, rodando de verdade:
 4. **Uso real:** o gateway sobe com `docker compose`, e as tools funcionam no Claude Code.
 
 Pesquisa, evidências do spike e números de latência estão em [`docs/FINDINGS.md`](docs/FINDINGS.md).
+
+## Construído sobre o LiteLLM
+
+O coração do hub é o LiteLLM. Este projeto não reimplementa gateway: ele usa o LiteLLM
+como está, configurado só por arquivo gerado a partir de um catálogo, e acrescenta em volta
+o que um hub corporativo precisa.
+
+| O LiteLLM entrega (`mcp-gateway`) | Este projeto acrescenta em volta |
+|---|---|
+| Gateway MCP sobre Streamable HTTP, agregando vários servidores (`/mcp/` e `/<servidores>/mcp`) | **Catálogo como fonte da verdade:** manifestos YAML compilados para a config do LiteLLM, o plano de keys e a política de tools (`catalog_tools/`) |
+| **OpenAPI → tools** sem escrever código (`spec_path`): é o nível 0 | **Lint da spec curada:** só GET, nomes de intenção, nenhum parâmetro de identidade |
+| Virtual keys, access groups e `mcp_tool_permissions` por key | **Privilégio mínimo em camadas:** leitura e escrita em servidores e grupos separados, mais auditoria das keys (`make audit`) |
+| Prefixo `<servidor>-<tool>` e repasse só dos headers permitidos (`extra_headers`) | **Adaptadores de nível 1:** identidade do cliente por JWT, composição de chamadas e escrita idempotente em Postgres |
+| Credencial de serviço por servidor (`auth_value: os.environ/...`) | **Borda (Caddy)** que remove `x-mcp-*`, **IdP (Keycloak)** e integração com o **Claude Code** por `headersHelper` |
+| Trilha de uso por key, em Postgres | Testes offline, de integração, smoke ponta a ponta e benchmark do gateway |
+
+O que o LiteLLM faz, e onde ele surpreende (prefixos, permissões, headers, latência), está
+medido em [`docs/FINDINGS.md`](docs/FINDINGS.md).
+
+> Projeto independente, sem afiliação com a BerriAI nem endosso dela. LiteLLM e seu logo
+> pertencem aos respectivos donos. O logo aparece aqui só para indicar a tecnologia sobre a
+> qual o projeto foi construído, e é carregado do repositório oficial, na tag usada.
 
 ## Arquitetura
 
