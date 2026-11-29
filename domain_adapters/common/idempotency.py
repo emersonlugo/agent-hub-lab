@@ -1,0 +1,56 @@
+"""Idempotência de escrita escopada por cliente.
+
+A chave do registro é (cliente, idempotency_key): dois clientes podem usar a
+mesma chave sem colidir, e um cliente não consegue "reprisar" o pedido de outro.
+O armazenamento é em memória (laboratório); em produção seria Redis/Postgres.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+
+class ConflitoDeIdempotencia(Exception):
+    """Mesma chave reutilizada com argumentos diferentes."""
+
+
+@dataclass
+class _Registro:
+    impressao: str
+    resultado: dict[str, Any]
+
+
+def _impressao(argumentos: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(argumentos, sort_keys=True).encode()).hexdigest()
+
+
+class Idempotencia:
+    def __init__(self) -> None:
+        self._registros: dict[tuple[str, str], _Registro] = {}
+        self._travas: dict[tuple[str, str], asyncio.Lock] = {}
+
+    async def executar(
+        self,
+        cliente: str,
+        chave: str,
+        argumentos: dict[str, Any],
+        operacao: Callable[[], Awaitable[dict[str, Any]]],
+    ) -> tuple[dict[str, Any], bool]:
+        """Executa `operacao` uma única vez por (cliente, chave). Devolve (resultado, replay)."""
+        escopo = (cliente, chave)
+        impressao = _impressao(argumentos)
+        # trava por escopo: duas chamadas simultâneas com a mesma chave não criam dois pedidos
+        async with self._travas.setdefault(escopo, asyncio.Lock()):
+            registro = self._registros.get(escopo)
+            if registro is not None:
+                if registro.impressao != impressao:
+                    raise ConflitoDeIdempotencia(chave)
+                return registro.resultado, True
+            resultado = await operacao()
+            self._registros[escopo] = _Registro(impressao, resultado)
+            return resultado, False

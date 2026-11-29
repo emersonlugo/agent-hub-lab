@@ -1,0 +1,131 @@
+"""Domínio `loja` (nível 1): o que a spec OpenAPI sozinha não cobre.
+
+- identidade do cliente vinda do token assinado (nunca de argumento);
+- composição de chamadas (resumo_da_loja);
+- escrita idempotente escopada por cliente (criar_pedido).
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from domain_adapters.common.idempotency import ConflitoDeIdempotencia, Idempotencia
+from domain_adapters.common.identity import cliente_da_requisicao
+from domain_adapters.common.upstream import NaoEncontrado, Upstream
+
+LEITURA = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+
+
+def _id_do_pedido(cliente: str, chave: str) -> int:
+    # Id determinístico por (cliente, chave): a Petstore não gera id sozinha.
+    return int.from_bytes(hashlib.sha256(f"{cliente}:{chave}".encode()).digest()[:4], "big") % 2_000_000_000 + 1
+
+
+def criar_servidor_loja(upstream: Upstream, segredo_identidade: str, idempotencia: Idempotencia) -> MCPServer:
+    mcp = MCPServer(
+        "loja",
+        instructions=(
+            "Ferramentas da loja para o cliente autenticado pelo header x-customer-token. "
+            "O cliente nunca é informado por argumento."
+        ),
+    )
+
+    @mcp.tool(
+        title="Resumo da loja",
+        description=(
+            "Use para ter uma visão rápida da loja: estoque agregado por situação e uma amostra "
+            "dos pets disponíveis. Retorna totais e no máximo `limite` pets (id, nome, categoria)."
+        ),
+        annotations=LEITURA,
+    )
+    async def resumo_da_loja(
+        ctx: Context,
+        limite: Annotated[int, Field(ge=1, le=20, description="Quantos pets disponíveis listar na amostra.")] = 5,
+    ) -> dict[str, Any]:
+        cliente_da_requisicao(ctx, segredo_identidade)
+        estoque = await upstream.get("/store/inventory")
+        disponiveis = await upstream.get("/pet/findByStatus", status="available")
+        amostra = [
+            {"id": p.get("id"), "nome": p.get("name"), "categoria": (p.get("category") or {}).get("name")}
+            for p in disponiveis[:limite]
+        ]
+        return {"estoque": estoque, "disponiveis": {"total": len(disponiveis), "amostra": amostra}}
+
+    @mcp.tool(
+        title="Meu perfil",
+        description=(
+            "Use quando o cliente perguntar sobre o próprio cadastro (nome, usuário, situação). "
+            "O cliente vem do token da sessão; retorna só usuário, nome e situação do cadastro."
+        ),
+        annotations=LEITURA,
+    )
+    async def meu_perfil(ctx: Context) -> dict[str, Any]:
+        cliente = cliente_da_requisicao(ctx, segredo_identidade)
+        try:
+            usuario = await upstream.get(f"/user/{cliente}")
+        except NaoEncontrado:
+            raise ToolError("cadastro do cliente não encontrado") from None
+        nome = " ".join(p for p in (usuario.get("firstName"), usuario.get("lastName")) if p)
+        # allow-list explícita: senha, e-mail e telefone nunca saem daqui
+        return {"usuario": usuario.get("username"), "nome": nome, "situacao": usuario.get("userStatus")}
+
+    @mcp.tool(
+        title="Criar pedido",
+        description=(
+            "Use para criar um pedido de compra de um pet para o cliente autenticado, só depois de "
+            "confirmar com ele. Repetir com a mesma idempotency_key devolve o mesmo pedido (replay)."
+        ),
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+        ),
+    )
+    async def criar_pedido(
+        ctx: Context,
+        pet_id: Annotated[int, Field(ge=1, description="Id do pet a comprar.")],
+        quantidade: Annotated[int, Field(ge=1, le=10, description="Quantidade, de 1 a 10.")],
+        idempotency_key: Annotated[
+            str,
+            Field(
+                min_length=8,
+                max_length=128,
+                pattern=r"^[A-Za-z0-9_.:-]+$",
+                description="Chave única da intenção de compra; reutilize-a ao repetir a mesma chamada.",
+            ),
+        ],
+    ) -> dict[str, Any]:
+        cliente = cliente_da_requisicao(ctx, segredo_identidade)
+
+        async def criar() -> dict[str, Any]:
+            pedido = await upstream.post(
+                "/store/order",
+                {
+                    "id": _id_do_pedido(cliente, idempotency_key),
+                    "petId": pet_id,
+                    "quantity": quantidade,
+                    "shipDate": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "status": "placed",
+                    "complete": False,
+                },
+            )
+            return {
+                "pedido_id": pedido.get("id"),
+                "pet_id": pedido.get("petId"),
+                "quantidade": pedido.get("quantity"),
+                "situacao": pedido.get("status"),
+            }
+
+        argumentos = {"pet_id": pet_id, "quantidade": quantidade}
+        try:
+            resultado, replay = await idempotencia.executar(cliente, idempotency_key, argumentos, criar)
+        except ConflitoDeIdempotencia:
+            raise ToolError("idempotency_key já usada com outros argumentos; gere uma nova chave") from None
+        return {**resultado, "replay": replay}
+
+    return mcp
