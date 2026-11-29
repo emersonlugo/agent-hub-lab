@@ -1,6 +1,6 @@
 # domain-adapters (nível 1). Também serve de "caixa de ferramentas" Python dentro
 # da rede do compose (ex.: benchmark de latência).
-FROM python:3.12.16-slim-bookworm
+FROM python:3.12.16-slim-bookworm AS base
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.0 /uv /usr/local/bin/uv
 
@@ -18,6 +18,12 @@ COPY domain_adapters ./domain_adapters
 COPY agent ./agent
 COPY scripts ./scripts
 
+# Testes de integração (Postgres real) dentro da rede do compose: `make test-integracao`.
+FROM base AS teste
+RUN uv sync --frozen --no-install-project
+COPY tests ./tests
+
+FROM base
 RUN useradd --system --uid 10001 adaptador
 USER adaptador
 

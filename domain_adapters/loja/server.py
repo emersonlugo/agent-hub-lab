@@ -20,7 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from domain_adapters.common.idempotency import ConflitoDeIdempotencia, Idempotencia
+from domain_adapters.common.idempotency import ConflitoDeIdempotencia, EmAndamento, RegistroDeIdempotencia
 from domain_adapters.common.identity import cliente_da_requisicao
 from domain_adapters.common.upstream import NaoEncontrado, Upstream
 
@@ -97,7 +97,9 @@ def criar_servidor_loja(upstream: Upstream, segredo_identidade: str) -> MCPServe
     return mcp
 
 
-def criar_servidor_loja_escrita(upstream: Upstream, segredo_identidade: str, idempotencia: Idempotencia) -> MCPServer:
+def criar_servidor_loja_escrita(
+    upstream: Upstream, segredo_identidade: str, idempotencia: RegistroDeIdempotencia
+) -> MCPServer:
     """Só escrita: criar_pedido. Exposto num endpoint próprio, para consumidores com access: write."""
     mcp = MCPServer("loja_escrita", instructions=INSTRUCOES)
 
@@ -160,6 +162,8 @@ def criar_servidor_loja_escrita(upstream: Upstream, segredo_identidade: str, ide
             resultado, replay = await idempotencia.executar(cliente, idempotency_key, argumentos, criar)
         except ConflitoDeIdempotencia:
             raise ToolError("idempotency_key já usada com outros argumentos; gere uma nova chave") from None
+        except EmAndamento:
+            raise ToolError("pedido com esta idempotency_key ainda em processamento; tente de novo em instantes") from None
         return {**resultado, "replay": replay}
 
     return mcp

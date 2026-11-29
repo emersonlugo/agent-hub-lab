@@ -7,9 +7,11 @@ assim, toda rota exceto /healthz exige o token de serviço.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hmac
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 
@@ -21,11 +23,13 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from domain_adapters.common.idempotency import Idempotencia
+from domain_adapters.common.idempotency import Idempotencia, RegistroDeIdempotencia
 from domain_adapters.common.upstream import Upstream
 from domain_adapters.loja.server import criar_servidor_loja, criar_servidor_loja_escrita
 
 ROTAS_PUBLICAS = {"/healthz"}
+INTERVALO_DE_PURGA = 3600  # segundos entre limpezas de registros de idempotência expirados
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -33,6 +37,8 @@ class Config:
     service_token: str
     identity_secret: str
     petstore_base_url: str = "https://petstore3.swagger.io/api/v3"
+    # sem URL, a idempotência fica em memória (testes); no compose é sempre Postgres
+    database_url: str | None = None
     allowed_hosts: list[str] = field(default_factory=lambda: ["domain-adapters:*", "localhost:*", "127.0.0.1:*"])
 
     @classmethod
@@ -47,6 +53,7 @@ class Config:
             service_token=os.environ["ADAPTERS_SERVICE_TOKEN"],
             identity_secret=os.environ["IDENTITY_HMAC_SECRET"],
             petstore_base_url=os.environ.get("PETSTORE_BASE_URL", cls.petstore_base_url),
+            database_url=os.environ.get("ADAPTERS_DATABASE_URL") or None,
             **extra,
         )
 
@@ -76,10 +83,20 @@ class AutenticacaoDeServico:
 
 def criar_app(config: Config, petstore_transport: httpx.AsyncBaseTransport | None = None) -> ASGIApp:
     upstream = Upstream(config.petstore_base_url, transport=petstore_transport)
+    pool = None
+    idempotencia: RegistroDeIdempotencia = Idempotencia()
+    if config.database_url:
+        from psycopg_pool import AsyncConnectionPool
+
+        from domain_adapters.common.idempotency_pg import IdempotenciaPostgres
+
+        # aberto no lifespan; aqui só é criado para os servidores já receberem a referência
+        pool = AsyncConnectionPool(config.database_url, min_size=1, max_size=10, open=False, kwargs={"autocommit": True})
+        idempotencia = IdempotenciaPostgres(pool)
     # chave = nome do servidor no gateway; leitura e escrita em endpoints separados
     dominios: dict[str, MCPServer] = {
         "loja": criar_servidor_loja(upstream, config.identity_secret),
-        "loja_escrita": criar_servidor_loja_escrita(upstream, config.identity_secret, Idempotencia()),
+        "loja_escrita": criar_servidor_loja_escrita(upstream, config.identity_secret, idempotencia),
     }
     seguranca = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
@@ -103,16 +120,37 @@ def criar_app(config: Config, petstore_transport: httpx.AsyncBaseTransport | Non
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette):
         async with contextlib.AsyncExitStack() as pilha:
+            if pool is not None:
+                await pool.open(wait=True, timeout=30)
+                pilha.push_async_callback(pool.close)
+                await idempotencia.preparar()
+                tarefa = asyncio.create_task(_purgar_periodicamente(idempotencia))
+                pilha.callback(tarefa.cancel)
             for servidor in dominios.values():
                 await pilha.enter_async_context(servidor.session_manager.run())
             pilha.push_async_callback(upstream.fechar)
             yield
 
     async def healthz(_request):
-        return JSONResponse({"status": "ok", "dominios": sorted(dominios)})
+        return JSONResponse({
+            "status": "ok",
+            "dominios": sorted(dominios),
+            "idempotencia": "postgres" if pool is not None else "memoria",
+        })
 
     app = Starlette(routes=[Route("/healthz", healthz), *mounts], lifespan=lifespan)
     return AutenticacaoDeServico(app, config.service_token)
+
+
+async def _purgar_periodicamente(idempotencia) -> None:
+    while True:
+        try:
+            removidos = await idempotencia.purgar()
+            if removidos:
+                log.info("idempotência: %d registros expirados removidos", removidos)
+        except Exception:  # a limpeza nunca derruba o serviço
+            log.exception("falha ao purgar registros de idempotência")
+        await asyncio.sleep(INTERVALO_DE_PURGA)
 
 
 def app() -> ASGIApp:

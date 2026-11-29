@@ -1,7 +1,7 @@
 PY := .venv/bin/python
 SPEC := catalog/catalogo/openapi.curated.yaml
 
-.PHONY: install lint test generate up keys audit smoke claude-code bench down env
+.PHONY: install lint test test-integracao generate up keys audit smoke claude-code bench down env
 
 install:
 	uv sync
@@ -12,6 +12,10 @@ lint:
 
 test:
 	$(PY) -m pytest
+
+# idempotência contra o Postgres do compose (precisa de `make up`)
+test-integracao: env
+	docker compose --profile testes run --rm --build testes-integracao
 
 generate:
 	$(PY) -m catalog_tools.generate_gateway_config

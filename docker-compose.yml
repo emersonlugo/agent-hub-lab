@@ -17,6 +17,25 @@ services:
       timeout: 3s
       retries: 20
 
+  # one-shot idempotente: papel e banco `adaptadores` (db/init_adaptadores.sql)
+  db-init:
+    image: postgres:17.12-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:?defina no .env}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?defina no .env}
+      PGDATABASE: ${POSTGRES_DB:?defina no .env}
+      ADAPTERS_DB_PASSWORD: ${ADAPTERS_DB_PASSWORD:?defina no .env}
+    volumes:
+      - ./db/init_adaptadores.sql:/init_adaptadores.sql:ro
+    command:
+      - sh
+      - -c
+      - psql -q -v senha="$$ADAPTERS_DB_PASSWORD" -v banco_gateway="$$PGDATABASE" -f /init_adaptadores.sql
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   domain-adapters:
     build: .
     image: agent-hub-lab/domain-adapters:dev
@@ -25,6 +44,24 @@ services:
       ADAPTERS_SERVICE_TOKEN: ${ADAPTERS_SERVICE_TOKEN:?defina no .env}
       IDENTITY_HMAC_SECRET: ${IDENTITY_HMAC_SECRET:?defina no .env}
       PETSTORE_BASE_URL: ${PETSTORE_BASE_URL:-https://petstore3.swagger.io/api/v3}
+      ADAPTERS_DATABASE_URL: postgresql://adaptadores:${ADAPTERS_DB_PASSWORD}@postgres:5432/adaptadores
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+
+  # testes de integração (Postgres real); só sobem com `make test-integracao`
+  testes-integracao:
+    profiles: ["testes"]
+    build:
+      context: .
+      target: teste
+    image: agent-hub-lab/domain-adapters:teste
+    environment:
+      ADAPTERS_TEST_DATABASE_URL: postgresql://adaptadores:${ADAPTERS_DB_PASSWORD}@postgres:5432/adaptadores
+    command: ["python", "-m", "pytest", "tests/test_idempotencia.py", "-m", "integracao", "-p", "no:cacheprovider", "-v"]
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
 
   mcp-gateway:
     # instância do LiteLLM dedicada a MCP (separada do LiteLLM de modelos)

@@ -2,7 +2,11 @@
 
 A chave do registro é (cliente, idempotency_key): dois clientes podem usar a
 mesma chave sem colidir, e um cliente não consegue "reprisar" o pedido de outro.
-O armazenamento é em memória (laboratório); em produção seria Redis/Postgres.
+
+Duas implementações com a mesma interface (`executar`):
+- `Idempotencia` (aqui): em memória, para testes e desenvolvimento;
+- `IdempotenciaPostgres` (idempotency_pg.py): persistente e segura entre réplicas,
+  usada no compose.
 """
 
 from __future__ import annotations
@@ -12,11 +16,25 @@ import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 
 class ConflitoDeIdempotencia(Exception):
     """Mesma chave reutilizada com argumentos diferentes."""
+
+
+class EmAndamento(Exception):
+    """Outra chamada (talvez em outra réplica) está executando a mesma chave agora."""
+
+
+class RegistroDeIdempotencia(Protocol):
+    async def executar(
+        self,
+        cliente: str,
+        chave: str,
+        argumentos: dict[str, Any],
+        operacao: Callable[[], Awaitable[dict[str, Any]]],
+    ) -> tuple[dict[str, Any], bool]: ...
 
 
 @dataclass
@@ -25,7 +43,7 @@ class _Registro:
     resultado: dict[str, Any]
 
 
-def _impressao(argumentos: dict[str, Any]) -> str:
+def impressao(argumentos: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(argumentos, sort_keys=True).encode()).hexdigest()
 
 
@@ -43,14 +61,14 @@ class Idempotencia:
     ) -> tuple[dict[str, Any], bool]:
         """Executa `operacao` uma única vez por (cliente, chave). Devolve (resultado, replay)."""
         escopo = (cliente, chave)
-        impressao = _impressao(argumentos)
+        digital = impressao(argumentos)
         # trava por escopo: duas chamadas simultâneas com a mesma chave não criam dois pedidos
         async with self._travas.setdefault(escopo, asyncio.Lock()):
             registro = self._registros.get(escopo)
             if registro is not None:
-                if registro.impressao != impressao:
+                if registro.impressao != digital:
                     raise ConflitoDeIdempotencia(chave)
                 return registro.resultado, True
             resultado = await operacao()
-            self._registros[escopo] = _Registro(impressao, resultado)
+            self._registros[escopo] = _Registro(digital, resultado)
             return resultado, False
