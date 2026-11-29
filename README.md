@@ -1,15 +1,6 @@
-<p align="center">
-  <a href="https://github.com/BerriAI/litellm">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BerriAI/litellm/v1.110.4/ui/litellm-dashboard/public/assets/logos/litellm_logo_dark.png">
-      <img alt="LiteLLM" src="https://raw.githubusercontent.com/BerriAI/litellm/v1.110.4/ui/litellm-dashboard/public/assets/logos/litellm_logo.png" width="340">
-    </picture>
-  </a>
-</p>
+<h1 align="center">AI Gateway</h1>
 
-<h1 align="center">Agent Hub Lab</h1>
-
-<p align="center"><b>AI Gateway de MCP construído sobre o LiteLLM</b></p>
+<p align="center"><b>Lab de um AI Gateway de MCP construído sobre o LiteLLM</b></p>
 
 <p align="center">
   <a href="https://github.com/BerriAI/litellm"><img alt="Powered by LiteLLM v1.110.4" src="https://img.shields.io/badge/powered%20by-LiteLLM%20v1.110.4-1F23C4?style=for-the-badge"></a>
@@ -23,10 +14,9 @@
   <img alt="AI Agent System → LiteLLM (AI Gateway · MCP) → MCP Tools (catalogo, loja, loja_escrita) → Domain Systems (Catálogo de pets, Loja)" src="docs/images/agent-hub-litellm.png" width="100%">
 </p>
 
-Laboratório executável da proposta de **Agent Hub**. Os times de domínio publicam MCP
-servers uma vez, e qualquer agente os consome por um **AI Gateway de MCP**: o
-[LiteLLM](https://github.com/BerriAI/litellm) (`ghcr.io/berriai/litellm:v1.110.4`) numa
-instância dedicada a MCP, separada do LiteLLM usado para modelos.
+Laboratório executável de um **AI Gateway de MCP**. Os times de domínio publicam MCP
+servers uma vez, e qualquer agente os consome pelo gateway, numa instância dedicada a MCP,
+separada da usada para modelos.
 
 O laboratório prova, rodando de verdade:
 
@@ -59,10 +49,9 @@ o que um hub corporativo precisa.
 O que o LiteLLM faz, e onde ele surpreende (prefixos, permissões, headers, latência), está
 medido em [`docs/FINDINGS.md`](docs/FINDINGS.md).
 
-> Projeto independente, sem afiliação com a BerriAI nem endosso dela. LiteLLM e seu logo
-> pertencem aos respectivos donos e aparecem aqui só para indicar a tecnologia sobre a qual
-> o projeto foi construído. O logo do topo é carregado do repositório oficial, na tag
-> v1.110.4.
+> Projeto independente, sem afiliação com a BerriAI nem endosso dela. LiteLLM pertence aos
+> respectivos donos e aparece aqui só para indicar a tecnologia sobre a qual o projeto foi
+> construído.
 
 ## Arquitetura
 
