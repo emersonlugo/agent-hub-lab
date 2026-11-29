@@ -1,0 +1,24 @@
+apiVersion: agenthub/v1
+kind: Tool
+name: meu_perfil
+description: >
+  Dados do cadastro do cliente autenticado (usuário, nome e situação da conta).
+  Use quando o cliente perguntar sobre o próprio cadastro. O cliente vem do
+  token da sessão; nunca pergunte o usuário.
+access: read
+input: { type: object, properties: {} }
+request:
+  method: GET
+  # o cliente da loja vem do claim `cliente` do JWT (o `sub` do Keycloak é um UUID);
+  # ver "Decisões" em docs/TOOL_MANIFEST_SPEC.md
+  url: "{env.PETSTORE_API}/user/{token.cliente}"
+response:
+  # allow-list: senha, e-mail e telefone nunca saem daqui
+  pick: "{usuario: username, nome: join(' ', [firstName || '', lastName || '']), situacao: userStatus}"
+errors:
+  "404": "Cadastro do cliente não encontrado."
+examples:
+  - name: cliente existente
+    customer: theUser
+    input: {}
+    expect: { status: ok, shape: { required: [usuario, nome, situacao] } }

@@ -1,0 +1,35 @@
+apiVersion: agenthub/v1
+kind: Tool
+name: listar_pets_disponiveis
+description: >
+  Lista pets por situação de venda. Use quando o cliente perguntar quais pets
+  estão disponíveis, reservados ou vendidos, ou quantos há em cada situação.
+  Retorna id, nome e categoria de cada pet.
+access: read
+input:
+  type: object
+  properties:
+    situacao:
+      type: string
+      enum: [available, pending, sold]
+      default: available
+      description: "Situação de venda: available (disponível), pending (reservado) ou sold (vendido)."
+request:
+  method: GET
+  url: "{env.PETSTORE_API}/pet/findByStatus"
+  query: { status: "{input.situacao}" }
+  retries: 1
+response:
+  pick: "[].{id: id, nome: name, categoria: category.name}"
+  max_items: 20
+  empty_message: "Nenhum pet nessa situação no momento."
+errors:
+  "400": expose_upstream_message
+  "5xx": "O catálogo de pets está indisponível; tente de novo em instantes."
+examples:
+  - name: disponíveis
+    input: { situacao: available }
+    expect: { status: ok, shape: { type: array, items: { required: [id, nome] } } }
+  - name: vendidos
+    input: { situacao: sold }
+    expect: { status: ok, shape: { type: array } }

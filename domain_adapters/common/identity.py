@@ -17,13 +17,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 import httpx
 import jwt
-from mcp.server.mcpserver import Context
-from mcp.server.mcpserver.exceptions import ToolError
 
 HEADER = "x-customer-token"
 # Mensagem única para qualquer falha: não dizemos ao chamador se o token faltou,
@@ -136,13 +133,3 @@ class ValidadorDeToken:
 
     async def fechar(self) -> None:
         await self._http.aclose()
-
-
-async def cliente_da_requisicao(ctx: Context, validador: ValidadorDeToken) -> str:
-    """Extrai o cliente do header da requisição MCP; erro de tool genérico se falhar."""
-    headers: Mapping[str, str] = ctx.headers or {}
-    try:
-        return await validador.validar(headers.get(HEADER))
-    except IdentidadeInvalida as exc:
-        log.info("token de cliente recusado: %s", exc)  # o motivo fica no log, nunca na resposta
-        raise ToolError(MENSAGEM_GENERICA) from None

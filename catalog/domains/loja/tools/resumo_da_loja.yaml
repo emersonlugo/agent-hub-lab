@@ -1,0 +1,17 @@
+apiVersion: agenthub/v1
+kind: Tool
+name: resumo_da_loja
+description: >
+  Visão geral da loja: quantidade de pedidos por situação e exemplos de pets
+  disponíveis. Use para perguntas abertas como "como está a loja hoje?".
+access: read
+input:
+  type: object
+  properties:
+    limite: { type: integer, minimum: 1, maximum: 20, default: 5, description: "Quantos pets disponíveis listar na amostra." }
+handler: python:loja.handlers.resumo_da_loja
+examples:
+  - name: padrão
+    customer: theUser
+    input: {}
+    expect: { status: ok, shape: { required: [estoque_por_situacao, disponiveis] } }

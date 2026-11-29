@@ -69,17 +69,22 @@ services:
       postgres:
         condition: service_healthy
 
+  # Tool Runtime: executa os manifestos de catalog/domains e expõe /<dominio>/mcp
   domain-adapters:
     build: .
     image: agent-hub-lab/domain-adapters:dev
     # sem `ports`: só quem está na rede do compose (o gateway) alcança o serviço
+    # catálogo montado só para leitura: `make reload` (SIGHUP) aplica mudanças sem reiniciar
+    volumes:
+      - ./catalog:/app/catalog:ro
     environment:
       ADAPTERS_SERVICE_TOKEN: ${ADAPTERS_SERVICE_TOKEN:?defina no .env}
       # JWT do cliente: issuer é o que o host vê; o JWKS vem pela rede interna
       IDENTITY_ISSUER: ${IDP_URL:-http://localhost:8180}/realms/agent-hub
       IDENTITY_JWKS_URL: http://keycloak:8080/realms/agent-hub/protocol/openid-connect/certs
       IDENTITY_AUDIENCE: agent-hub
-      PETSTORE_BASE_URL: ${PETSTORE_BASE_URL:-https://petstore3.swagger.io/api/v3}
+      # baseUrlEnv dos domínios do catálogo ({env.PETSTORE_API} nos manifestos)
+      PETSTORE_API: ${PETSTORE_API:-https://petstore3.swagger.io/api/v3}
       ADAPTERS_DATABASE_URL: postgresql://adaptadores:${ADAPTERS_DB_PASSWORD}@postgres:5432/adaptadores
     depends_on:
       db-init:
@@ -112,7 +117,6 @@ services:
       ADAPTERS_SERVICE_TOKEN: ${ADAPTERS_SERVICE_TOKEN:?defina no .env}
     volumes:
       - ./gateway:/gateway:ro
-      - ./catalog:/catalog:ro
     # sem `ports`: de fora, só pelo ingress (que filtra headers x-mcp-*)
     depends_on:
       postgres:

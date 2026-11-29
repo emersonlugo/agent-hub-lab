@@ -1,13 +1,13 @@
 PY := .venv/bin/python
-SPEC := catalog/catalogo/openapi.curated.yaml
 
-.PHONY: install lint test test-integracao generate up keys audit login smoke claude-code bench down env
+.PHONY: install lint test test-integracao contract generate up reload keys audit login smoke claude-code bench down env
 
 install:
 	uv sync
 
+# as 12 regras do manifesto (docs/TOOL_MANIFEST_SPEC.md, seção 6) + gerados em dia
 lint:
-	$(PY) -m catalog_tools.lint_curated_spec $(SPEC)
+	$(PY) -m catalog_tools.lint
 	$(PY) -m catalog_tools.generate_gateway_config --check
 
 test:
@@ -28,6 +28,10 @@ up: env generate
 	docker compose up -d --build --wait
 	docker compose restart mcp-gateway
 	docker compose up -d --wait
+
+# recarga a quente: o runtime relê o catálogo (SIGHUP); se aplicada, gateway e keys acompanham
+reload: env
+	$(PY) -m scripts.recarregar
 
 keys: env
 	$(PY) -m scripts.bootstrap_keys

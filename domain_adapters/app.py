@@ -1,8 +1,12 @@
-"""App Starlette dos adaptadores de domínio: um mount /<servidor>/mcp por servidor MCP.
+"""App Starlette do Tool Runtime (serviço `domain-adapters`).
 
-Monólito modular: cada domínio vive na sua pasta e só compartilha `common/`.
-Só o gateway alcança este serviço (sem porta publicada no compose) e, mesmo
-assim, toda rota exceto /healthz exige o token de serviço.
+Carrega o catálogo (catalog/domains) e expõe cada domínio como MCP server em
+`/<dominio>/mcp`, mais `/<dominio>_escrita/mcp` para as escritas. Só o gateway
+alcança este serviço (sem porta publicada no compose) e, mesmo assim, toda rota
+exceto /healthz exige o token de serviço.
+
+Recarga a quente: SIGHUP (`make reload`) relê o catálogo; um catálogo inválido é
+recusado e o anterior continua valendo.
 """
 
 from __future__ import annotations
@@ -13,31 +17,38 @@ import hmac
 import json
 import logging
 import os
+import signal
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
-from mcp.server.mcpserver import MCPServer
-from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse
-from starlette.routing import Mount, Route
+from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from domain_adapters.common.idempotency import Idempotencia, RegistroDeIdempotencia
 from domain_adapters.common.identity import ConfigDeIdentidade, ValidadorDeToken
-from domain_adapters.common.upstream import Upstream
-from domain_adapters.loja.server import criar_servidor_loja, criar_servidor_loja_escrita
+from domain_adapters.runtime.executor import Executor
+from domain_adapters.runtime.registro import construir_registro
+from domain_adapters.runtime.servidor import Runtime, ServidorMcp
 
 ROTAS_PUBLICAS = {"/healthz"}
 INTERVALO_DE_PURGA = 3600  # segundos entre limpezas de registros de idempotência expirados
+PREFIXO_DE_SEGREDO = "AGENTHUB_SECRET_"  # {secret.NOME} <- variável AGENTHUB_SECRET_NOME
+RAIZ = Path(__file__).resolve().parent.parent
 log = logging.getLogger(__name__)
 
 
 @dataclass
 class Config:
     service_token: str
-    identidade: ConfigDeIdentidade
-    petstore_base_url: str = "https://petstore3.swagger.io/api/v3"
+    identidade: ConfigDeIdentidade | None
+    catalog_dir: Path = RAIZ / "catalog"
+    # variáveis que os manifestos leem ({env.<baseUrlEnv>}); padrão: o ambiente do processo
+    ambiente: Mapping[str, str] = field(default_factory=lambda: os.environ)
+    segredos: Mapping[str, str] = field(default_factory=dict, repr=False)
     # sem URL, a idempotência fica em memória (testes); no compose é sempre Postgres
     database_url: str | None = None
     allowed_hosts: list[str] = field(default_factory=lambda: ["domain-adapters:*", "localhost:*", "127.0.0.1:*"])
@@ -51,6 +62,8 @@ class Config:
         extra = {}
         if os.environ.get("ADAPTERS_ALLOWED_HOSTS"):
             extra["allowed_hosts"] = [h.strip() for h in os.environ["ADAPTERS_ALLOWED_HOSTS"].split(",") if h.strip()]
+        if os.environ.get("CATALOG_DIR"):
+            extra["catalog_dir"] = Path(os.environ["CATALOG_DIR"])
         return cls(
             service_token=os.environ["ADAPTERS_SERVICE_TOKEN"],
             identidade=ConfigDeIdentidade(
@@ -59,7 +72,7 @@ class Config:
                 audience=os.environ.get("IDENTITY_AUDIENCE", "agent-hub"),
                 claim_cliente=os.environ.get("IDENTITY_CLIENT_CLAIM", "cliente"),
             ),
-            petstore_base_url=os.environ.get("PETSTORE_BASE_URL", cls.petstore_base_url),
+            segredos={k.removeprefix(PREFIXO_DE_SEGREDO): v for k, v in os.environ.items() if k.startswith(PREFIXO_DE_SEGREDO)},
             database_url=os.environ.get("ADAPTERS_DATABASE_URL") or None,
             **extra,
         )
@@ -90,11 +103,12 @@ class AutenticacaoDeServico:
 
 def criar_app(
     config: Config,
-    petstore_transport: httpx.AsyncBaseTransport | None = None,
+    api_transport: httpx.AsyncBaseTransport | None = None,
     jwks_transport: httpx.AsyncBaseTransport | None = None,
-) -> ASGIApp:
-    upstream = Upstream(config.petstore_base_url, transport=petstore_transport)
-    identidade = ValidadorDeToken(config.identidade, transport=jwks_transport)
+) -> AutenticacaoDeServico:
+    """Monta o runtime. Um catálogo inválido na partida impede o serviço de subir."""
+    registro = construir_registro(config.catalog_dir, config.ambiente)
+    identidade = ValidadorDeToken(config.identidade, transport=jwks_transport) if config.identidade else None
     pool = None
     idempotencia: RegistroDeIdempotencia = Idempotencia()
     if config.database_url:
@@ -102,32 +116,12 @@ def criar_app(
 
         from domain_adapters.common.idempotency_pg import IdempotenciaPostgres
 
-        # aberto no lifespan; aqui só é criado para os servidores já receberem a referência
+        # aberto no lifespan; aqui só é criado para o executor já receber a referência
         pool = AsyncConnectionPool(config.database_url, min_size=1, max_size=10, open=False, kwargs={"autocommit": True})
         idempotencia = IdempotenciaPostgres(pool)
-    # chave = nome do servidor no gateway; leitura e escrita em endpoints separados
-    dominios: dict[str, MCPServer] = {
-        "loja": criar_servidor_loja(upstream, identidade),
-        "loja_escrita": criar_servidor_loja_escrita(upstream, identidade, idempotencia),
-    }
-    seguranca = TransportSecuritySettings(
-        enable_dns_rebinding_protection=True,
-        allowed_hosts=config.allowed_hosts,
-        allowed_origins=[],
-    )
-    # streamable_http_app() precisa ser chamado antes de usar session_manager no lifespan
-    mounts = [
-        Mount(
-            f"/{nome}",
-            app=servidor.streamable_http_app(
-                streamable_http_path="/mcp",
-                stateless_http=True,
-                json_response=True,
-                transport_security=seguranca,
-            ),
-        )
-        for nome, servidor in dominios.items()
-    ]
+    executor = Executor(registro, identidade, idempotencia, transporte=api_transport, segredos=config.segredos)
+    runtime = Runtime(config.catalog_dir, executor, config.ambiente)
+    mcp = ServidorMcp(runtime, config.allowed_hosts)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette):
@@ -138,21 +132,44 @@ def criar_app(
                 await idempotencia.preparar()
                 tarefa = asyncio.create_task(_purgar_periodicamente(idempotencia))
                 pilha.callback(tarefa.cancel)
-            for servidor in dominios.values():
-                await pilha.enter_async_context(servidor.session_manager.run())
-            pilha.push_async_callback(upstream.fechar)
-            pilha.push_async_callback(identidade.fechar)
+            await pilha.enter_async_context(mcp.gerenciador.run())
+            pilha.push_async_callback(executor.fechar)
+            if identidade is not None:
+                pilha.push_async_callback(identidade.fechar)
+            _instalar_sighup(runtime, pilha)
             yield
 
     async def healthz(_request):
         return JSONResponse({
             "status": "ok",
-            "dominios": sorted(dominios),
             "idempotencia": "postgres" if pool is not None else "memoria",
+            **runtime.estado(),
         })
 
-    app = Starlette(routes=[Route("/healthz", healthz), *mounts], lifespan=lifespan)
-    return AutenticacaoDeServico(app, config.service_token)
+    async def metrics(_request):
+        return PlainTextResponse(executor.metricas.prometheus(), media_type="text/plain; version=0.0.4")
+
+    app = Starlette(
+        routes=[
+            Route("/healthz", healthz),
+            Route("/metrics", metrics),
+            Route("/{servidor}/mcp", mcp, methods=["GET", "POST", "DELETE"]),
+        ],
+        lifespan=lifespan,
+    )
+    protegido = AutenticacaoDeServico(app, config.service_token)
+    protegido.runtime = runtime  # testes e diagnóstico: runtime.recarregar()
+    return protegido
+
+
+def _instalar_sighup(runtime: Runtime, pilha: contextlib.AsyncExitStack) -> None:
+    """SIGHUP -> recarga. Fora da thread principal (testes), não há sinal: tudo bem."""
+    laco = asyncio.get_running_loop()
+    try:
+        laco.add_signal_handler(signal.SIGHUP, lambda: asyncio.ensure_future(runtime.recarregar_em_segundo_plano()))
+    except (NotImplementedError, RuntimeError, ValueError, AttributeError):
+        return
+    pilha.callback(laco.remove_signal_handler, signal.SIGHUP)
 
 
 async def _purgar_periodicamente(idempotencia) -> None:
@@ -168,4 +185,5 @@ async def _purgar_periodicamente(idempotencia) -> None:
 
 def app() -> ASGIApp:
     """Fábrica para o uvicorn: `uvicorn --factory domain_adapters.app:app`."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     return criar_app(Config.do_ambiente())
