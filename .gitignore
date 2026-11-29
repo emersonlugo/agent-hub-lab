@@ -1,0 +1,14 @@
+# segredos e artefatos locais
+.env
+.mcp.json
+.keys/
+*.key
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# sistema
+.DS_Store

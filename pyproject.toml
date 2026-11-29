@@ -1,0 +1,32 @@
+[project]
+name = "agent-hub-lab"
+version = "0.1.0"
+description = "Laboratório executável do Agent Hub: gateway MCP (LiteLLM) + catálogo + adaptadores de domínio"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "mcp>=2.3,<3",
+    "starlette>=1.10,<2",
+    "uvicorn>=0.55,<1",
+    "httpx>=0.29,<1",
+    "pyyaml>=6.0.2,<7",
+    "openai>=3.60,<4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2,<10",
+]
+
+[tool.uv]
+package = false
+# cryptography >= 49 não publica mais wheel para macOS x86_64 (Intel); sem isso,
+# o uv tenta compilar em Rust. Só restringe nessa plataforma.
+constraint-dependencies = [
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]
