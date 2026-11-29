@@ -19,6 +19,10 @@
   <img alt="Docker Compose" src="https://img.shields.io/badge/Docker%20Compose-pronto-2496ED?style=for-the-badge&logo=docker&logoColor=white">
 </p>
 
+<p align="center">
+  <img alt="AI Agent System → LiteLLM (AI Gateway · MCP) → MCP Tools (catalogo, loja, loja_escrita) → Domain Systems (Catálogo de pets, Loja)" src="docs/images/agent-hub-litellm.svg" width="100%">
+</p>
+
 Laboratório executável da proposta de **Agent Hub**. Os times de domínio publicam MCP
 servers uma vez, e qualquer agente os consome por um **AI Gateway de MCP**: o
 [LiteLLM](https://github.com/BerriAI/litellm) (`ghcr.io/berriai/litellm:v1.110.4`) numa
@@ -56,8 +60,10 @@ O que o LiteLLM faz, e onde ele surpreende (prefixos, permissões, headers, lat�
 medido em [`docs/FINDINGS.md`](docs/FINDINGS.md).
 
 > Projeto independente, sem afiliação com a BerriAI nem endosso dela. LiteLLM e seu logo
-> pertencem aos respectivos donos. O logo aparece aqui só para indicar a tecnologia sobre a
-> qual o projeto foi construído, e é carregado do repositório oficial, na tag usada.
+> pertencem aos respectivos donos e aparecem aqui só para indicar a tecnologia sobre a qual
+> o projeto foi construído. O logo do topo é carregado do repositório oficial, na tag
+> v1.110.4. O ícone do trem no diagrama (`docs/images/agent-hub-litellm.svg`) foi recortado
+> desse mesmo logo oficial; o restante do diagrama é original deste projeto.
 
 ## Arquitetura
 

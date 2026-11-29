@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 620" width="1400" height="620" role="img"
+     aria-labelledby="titulo descricao">
+  <title id="titulo">Agent Hub Lab — AI Gateway de MCP construído sobre o LiteLLM</title>
+  <desc id="descricao">Um sistema agêntico (Claude Code, agentes) chama o LiteLLM, que expõe MCP Tools
+  (catalogo, loja, loja_escrita) e traduz o consumo para os sistemas de domínio: a API do catálogo
+  pelo nível 0 (OpenAPI) e a loja pelo adaptador de nível 1.</desc>
+  <defs>
+    <radialGradient id="fundo" cx="50%" cy="45%" r="75%">
+      <stop offset="0" stop-color="#0d1a30"/><stop offset="1" stop-color="#04070e"/>
+    </radialGradient>
+    <pattern id="pontos" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#3b5576" fill-opacity="0.35"/>
+    </pattern>
+    <radialGradient id="nucleo" cx="45%" cy="40%" r="70%">
+      <stop offset="0" stop-color="#5fb8f0"/><stop offset="1" stop-color="#2f86cf"/>
+    </radialGradient>
+    <linearGradient id="fio" gradientUnits="userSpaceOnUse" x1="300" y1="0" x2="1200" y2="0"><stop offset="0" stop-color="#2a7fc0"/><stop offset="1" stop-color="#5ec8f2"/></linearGradient>
+    <filter id="brilho" filterUnits="userSpaceOnUse" x="0" y="0" width="1400" height="620">
+      <feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="halo" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+    <marker id="ponta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5ec8f2"/>
+    </marker>
+    <clipPath id="recorte"><rect x="508" y="248" width="104" height="104" rx="22"/></clipPath>
+  </defs>
+
+  <rect width="1400" height="620" fill="url(#fundo)"/>
+  <rect width="1400" height="620" fill="url(#pontos)"/>
+
+  <!-- AI Agent System -->
+  <g>
+    <rect x="36" y="238" width="262" height="124" rx="22" fill="#0f1828" stroke="#25405f" stroke-width="1.6"/>
+    <rect x="56" y="270" width="60" height="60" rx="14" fill="#132a44" stroke="#2f5f8c"/>
+    <g transform="translate(86,300)" stroke="#5ec8f2" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="-14" y="-9" width="28" height="22" rx="6"/>
+      <line x1="0" y1="-9" x2="0" y2="-16"/><circle cx="0" cy="-18" r="2.2" fill="#5ec8f2"/>
+      <circle cx="-6" cy="1" r="2.2" fill="#5ec8f2" stroke="none"/><circle cx="6" cy="1" r="2.2" fill="#5ec8f2" stroke="none"/>
+      <line x1="-5" y1="8" x2="5" y2="8"/>
+      <line x1="-14" y1="2" x2="-20" y2="2"/><line x1="14" y1="2" x2="20" y2="2"/>
+    </g>
+    <text x="132" y="293" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#e8f1fb">AI Agent</text>
+    <text x="132" y="318" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#e8f1fb">System</text>
+    <text x="167" y="394" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="14" fill="#8aa4c2">Claude Code · agentes</text>
+  </g>
+  <line x1="302" y1="300" x2="398" y2="300" stroke="url(#fio)" stroke-width="2.2" filter="url(#brilho)" marker-end="url(#ponta)"/>
+
+  <!-- LiteLLM -->
+  <circle cx="560" cy="300" r="150" fill="#1d6fb8" fill-opacity="0.18" filter="url(#halo)"/>
+  <circle cx="560" cy="300" r="150" fill="#0c2340" fill-opacity="0.55" stroke="#2f7fc4" stroke-opacity="0.45" stroke-width="1.5"/>
+  <circle cx="560" cy="300" r="120" fill="#103459" fill-opacity="0.8" stroke="#3b93d8" stroke-opacity="0.55" stroke-width="1.5"/>
+  <circle cx="560" cy="300" r="92" fill="url(#nucleo)"/>
+  <image href="data:image/png;base64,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" x="508" y="248" width="104" height="104"
+         clip-path="url(#recorte)" preserveAspectRatio="xMidYMid slice"/>
+  <text x="560" y="500" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="40" font-weight="500" fill="#e8f1fb">LiteLLM</text>
+  <text x="560" y="530" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="16" fill="#5ec8f2" letter-spacing="1">AI GATEWAY · MCP</text>
+
+  <!-- tronco até as MCP Tools -->
+  <path d="M712 300 H765" stroke="url(#fio)" stroke-width="2.2" fill="none" filter="url(#brilho)"/>
+  <path d="M765 199 V403" stroke="#5ec8f2" stroke-width="2.2" fill="none" filter="url(#brilho)"/>
+  <line x1="765" y1="199" x2="808" y2="199" stroke="url(#fio)" stroke-width="2.2" filter="url(#brilho)" marker-end="url(#ponta)"/>
+  <line x1="765" y1="300" x2="808" y2="300" stroke="url(#fio)" stroke-width="2.2" filter="url(#brilho)" marker-end="url(#ponta)"/>
+  <line x1="765" y1="403" x2="808" y2="403" stroke="url(#fio)" stroke-width="2.2" filter="url(#brilho)" marker-end="url(#ponta)"/>
+
+  <!-- MCP Tools -->
+  <text x="935" y="148" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#5ec8f2">MCP Tools</text>
+  
+  <g>
+    <rect x="810" y="165" width="250" height="68" rx="18" fill="#0f1828" stroke="#5ec8f2" stroke-opacity="0.55" stroke-width="1.6"/>
+    <rect x="824" y="179" width="40" height="40" rx="10" fill="#132a44" stroke="#2f5f8c"/>
+    <g transform="translate(844,199)" stroke="#5ec8f2" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="-10" y="-12" width="20" height="24" rx="3"/><line x1="-5" y1="-5" x2="5" y2="-5"/><line x1="-5" y1="0" x2="5" y2="0"/><line x1="-5" y1="5" x2="2" y2="5"/></g>
+    <text x="878" y="196" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="18" fill="#e8f1fb">catalogo</text>
+    <text x="878" y="217" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#8aa4c2">nível 0 · OpenAPI → tools</text>
+  </g>
+  
+  <g>
+    <rect x="810" y="266" width="250" height="68" rx="18" fill="#0f1828" stroke="#5ec8f2" stroke-opacity="0.55" stroke-width="1.6"/>
+    <rect x="824" y="280" width="40" height="40" rx="10" fill="#132a44" stroke="#2f5f8c"/>
+    <g transform="translate(844,300)" stroke="#5ec8f2" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M-11 -5 h22 l-2 16 h-18 z"/><path d="M-5 -5 v-3 a5 5 0 0 1 10 0 v3"/></g>
+    <text x="878" y="297" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="18" fill="#e8f1fb">loja</text>
+    <text x="878" y="318" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#8aa4c2">nível 1 · leitura</text>
+  </g>
+  
+  <g>
+    <rect x="810" y="369" width="250" height="68" rx="18" fill="#0f1828" stroke="#5ec8f2" stroke-opacity="0.55" stroke-width="1.6"/>
+    <rect x="824" y="383" width="40" height="40" rx="10" fill="#132a44" stroke="#2f5f8c"/>
+    <g transform="translate(844,403)" stroke="#5ec8f2" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M-9 9 l3 -9 l11 -11 l6 6 l-11 11 z"/><line x1="2" y1="-8" x2="8" y2="-2"/></g>
+    <text x="878" y="400" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="18" fill="#e8f1fb">loja_escrita</text>
+    <text x="878" y="421" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#8aa4c2">nível 1 · escrita</text>
+  </g>
+
+  <!-- tradução para os sistemas de domínio -->
+  <line x1="1064" y1="199" x2="1108" y2="199" stroke="url(#fio)" stroke-width="2.2" filter="url(#brilho)" marker-end="url(#ponta)"/>
+  <line x1="1064" y1="300" x2="1108" y2="330" stroke="url(#fio)" stroke-width="2.2" filter="url(#brilho)" marker-end="url(#ponta)"/>
+  <line x1="1064" y1="403" x2="1108" y2="372" stroke="url(#fio)" stroke-width="2.2" filter="url(#brilho)" marker-end="url(#ponta)"/>
+
+  <!-- Domain Systems -->
+  <text x="1230" y="148" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="600" fill="#5ec8f2">Domain Systems</text>
+  
+  <g>
+    <rect x="1110" y="165" width="240" height="68" rx="18" fill="#0f1828" stroke="#7aa7d6" stroke-opacity="0.45" stroke-width="1.6"/>
+    <rect x="1124" y="179.0" width="40" height="40" rx="10" fill="#132a44" stroke="#2f5f8c"/>
+    <g transform="translate(1144,199.0)" stroke="#5ec8f2" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="-12" y="-12" width="24" height="10" rx="3"/><rect x="-12" y="2" width="24" height="10" rx="3"/><circle cx="-6" cy="-7" r="1.2" fill="#5ec8f2"/><circle cx="-6" cy="7" r="1.2" fill="#5ec8f2"/></g>
+    <text x="1180" y="195" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="600" fill="#e8f1fb">Catálogo de pets</text>
+    <text x="1180" y="213" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#8aa4c2">API REST (OpenAPI)</text>
+  </g>
+  
+  <g>
+    <rect x="1110" y="266" width="240" height="171" rx="18" fill="#0f1828" stroke="#7aa7d6" stroke-opacity="0.45" stroke-width="1.6"/>
+    <rect x="1124" y="331.5" width="40" height="40" rx="10" fill="#132a44" stroke="#2f5f8c"/>
+    <g transform="translate(1144,351.5)" stroke="#5ec8f2" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="0" cy="-9" rx="11" ry="4"/><path d="M-11 -9 v18 a11 4 0 0 0 22 0 v-18"/><path d="M-11 0 a11 4 0 0 0 22 0"/></g>
+    <text x="1180" y="330" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="600" fill="#e8f1fb">Loja</text>
+    <text x="1180" y="348" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#8aa4c2">adaptador de domínio</text><text x="1180" y="366" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#8aa4c2">JWT · idempotência</text><text x="1180" y="384" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#8aa4c2">API + Postgres</text>
+  </g>
+  <text x="1230" y="475" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#8aa4c2">tradução via MCP</text>
+</svg>
