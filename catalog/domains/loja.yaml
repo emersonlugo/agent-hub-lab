@@ -12,6 +12,8 @@ spec:
     availability: "99.5%"
     latencyP95Ms: 2000
   endpoint: http://domain-adapters:8000/loja/mcp
+  # tools de escrita ficam num endpoint próprio (vira o servidor loja_escrita no gateway)
+  writeEndpoint: http://domain-adapters:8000/loja_escrita/mcp
   identity: customer-token-required
   auth:
     type: bearer_token

@@ -15,9 +15,7 @@ mcp_servers:
     - consultar_estoque
     - listar_pets_por_status
     access_groups:
-    - consumidor_assistente
-    - consumidor_claude_code
-    - consumidor_lucy
+    - leitura_catalogo
     allow_all_keys: false
   loja:
     description: Loja do cliente autenticado (perfil, resumo e pedidos), via adaptador de domínio.
@@ -28,11 +26,22 @@ mcp_servers:
     extra_headers:
     - x-customer-token
     allowed_tools:
-    - criar_pedido
     - meu_perfil
     - resumo_da_loja
     access_groups:
-    - consumidor_assistente
-    - consumidor_claude_code
-    - consumidor_lucy
+    - leitura_loja
+    allow_all_keys: false
+  loja_escrita:
+    description: Escritas do domínio loja. Loja do cliente autenticado (perfil, resumo e pedidos), via
+      adaptador de domínio.
+    url: http://domain-adapters:8000/loja_escrita/mcp
+    transport: http
+    auth_type: bearer_token
+    auth_value: os.environ/ADAPTERS_SERVICE_TOKEN
+    extra_headers:
+    - x-customer-token
+    allowed_tools:
+    - criar_pedido
+    access_groups:
+    - escrita_loja
     allow_all_keys: false

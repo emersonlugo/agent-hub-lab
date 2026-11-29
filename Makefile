@@ -1,7 +1,7 @@
 PY := .venv/bin/python
 SPEC := catalog/catalogo/openapi.curated.yaml
 
-.PHONY: install lint test generate up keys smoke claude-code bench down env
+.PHONY: install lint test generate up keys audit smoke claude-code bench down env
 
 install:
 	uv sync
@@ -27,6 +27,10 @@ up: env generate
 
 keys: env
 	$(PY) -m scripts.bootstrap_keys
+
+# keys do gateway vs gateway/keys.plan.yaml (aponta keys feitas à mão)
+audit: env
+	$(PY) -m scripts.auditar_keys
 
 smoke: env
 	$(PY) -m scripts.smoke_test

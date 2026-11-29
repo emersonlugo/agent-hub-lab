@@ -21,6 +21,7 @@ from domain_adapters.common.identity import emitir_token
 
 ADAPTADOR = os.environ.get("ADAPTER_URL", "http://domain-adapters:8000/loja/mcp")
 GATEWAY = os.environ.get("GATEWAY_MCP_URL", "http://mcp-gateway:4000/mcp/")
+INGRESS = os.environ.get("INGRESS_MCP_URL", "http://ingress:4000/mcp/")  # caminho real dos clientes
 
 
 def _percentil(amostras: list[float], p: float) -> float:
@@ -57,15 +58,17 @@ async def main() -> int:
     for nome, tool, args, token, n in cenarios:
         direto = await medir(ADAPTADOR, {**servico, "x-customer-token": token}, tool, args, n)
         via_gw = await medir(GATEWAY, headers_do_hub(key, token), f"loja-{tool}", args, n)
-        for rotulo, tempos in (("direto", direto), ("gateway", via_gw)):
+        via_ingress = await medir(INGRESS, headers_do_hub(key, token), f"loja-{tool}", args, n)
+        for rotulo, tempos in (("direto", direto), ("gateway", via_gw), ("ingress", via_ingress)):
             print(
                 f"{nome:<14} {rotulo:<9} {n:>4} {_percentil(tempos, 50):>8.1f} "
                 f"{_percentil(tempos, 95):>8.1f} {statistics.fmean(tempos):>8.1f}"
             )
-        print(
-            f"{nome:<14} {'hop':<9} {'':>4} {_percentil(via_gw, 50) - _percentil(direto, 50):>+8.1f} "
-            f"{_percentil(via_gw, 95) - _percentil(direto, 95):>+8.1f}"
-        )
+        for rotulo, depois, antes in (("hop gw", via_gw, direto), ("hop borda", via_ingress, via_gw)):
+            print(
+                f"{nome:<14} {rotulo:<9} {'':>4} {_percentil(depois, 50) - _percentil(antes, 50):>+8.1f} "
+                f"{_percentil(depois, 95) - _percentil(antes, 95):>+8.1f}"
+            )
     return 0
 
 

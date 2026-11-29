@@ -1,0 +1,18 @@
+# Borda do Agent Hub: única porta publicada no host. Repassa tudo ao gateway,
+# mas remove os headers x-mcp-* do cliente antes.
+#
+# Por quê (docs/FINDINGS.md, itens 2 e 8): o LiteLLM deixa o cliente sobrescrever a
+# credencial que o gateway manda ao servidor MCP com x-mcp-<servidor>-authorization,
+# x-mcp-<grupo>-<header> ou o global x-mcp-auth. Nenhuma opção do LiteLLM desliga isso.
+# Consumidores escolhem servidores pelo caminho (/<servidor>/mcp), não pelos headers
+# x-mcp-servers / x-mcp-access-groups, que também caem aqui.
+{
+	admin off
+	auto_https off
+}
+
+:4000 {
+	reverse_proxy mcp-gateway:4000 {
+		header_up -X-Mcp-*
+	}
+}

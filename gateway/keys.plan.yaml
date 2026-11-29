@@ -6,18 +6,22 @@ consumidores:
     servidores:
     - catalogo
     - loja
+    - loja_escrita
     object_permission:
       mcp_access_groups:
-      - consumidor_assistente
+      - escrita_loja
+      - leitura_catalogo
+      - leitura_loja
       mcp_tool_permissions:
         catalogo:
         - buscar_pet_por_id
         - consultar_estoque
         - listar_pets_por_status
         loja:
-        - criar_pedido
         - meu_perfil
         - resumo_da_loja
+        loja_escrita:
+        - criar_pedido
   claude-code:
     key_alias: claude-code
     servidores:
@@ -25,7 +29,8 @@ consumidores:
     - loja
     object_permission:
       mcp_access_groups:
-      - consumidor_claude_code
+      - leitura_catalogo
+      - leitura_loja
       mcp_tool_permissions:
         catalogo:
         - buscar_pet_por_id
@@ -41,7 +46,8 @@ consumidores:
     - loja
     object_permission:
       mcp_access_groups:
-      - consumidor_lucy
+      - leitura_catalogo
+      - leitura_loja
       mcp_tool_permissions:
         catalogo:
         - buscar_pet_por_id

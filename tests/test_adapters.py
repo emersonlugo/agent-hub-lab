@@ -62,10 +62,25 @@ def test_healthz_publico_e_401_sem_token_de_servico(adaptador):
 
 
 @pytest.mark.anyio
-async def test_tools_nao_recebem_identidade_por_argumento(adaptador):
+async def test_leitura_e_escrita_em_endpoints_separados(adaptador):
     async with conectar(f"{adaptador}/loja/mcp", _headers()) as cliente:
-        tools = (await cliente.list_tools()).tools
-    assert {t.name for t in tools} == {"resumo_da_loja", "meu_perfil", "criar_pedido"}
+        leitura = {t.name for t in (await cliente.list_tools()).tools}
+        tentativa = await cliente.call_tool("criar_pedido", {"pet_id": 1, "quantidade": 1, "idempotency_key": "x" * 10})
+    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers()) as cliente:
+        escrita = {t.name for t in (await cliente.list_tools()).tools}
+        prompts = (await cliente.list_prompts()).prompts
+    assert leitura == {"resumo_da_loja", "meu_perfil"}
+    assert escrita == {"criar_pedido"} and prompts == []
+    # o endpoint de leitura não conhece a escrita, nem chamando pelo nome
+    assert tentativa.is_error is True and "criar_pedido" in tentativa.content[0].text
+
+
+@pytest.mark.anyio
+async def test_tools_nao_recebem_identidade_por_argumento(adaptador):
+    tools = []
+    for servidor in ("loja", "loja_escrita"):
+        async with conectar(f"{adaptador}/{servidor}/mcp", _headers()) as cliente:
+            tools += (await cliente.list_tools()).tools
     for tool in tools:
         argumentos = tool.input_schema.get("properties", {})
         assert not [a for a in argumentos if _e_identidade(a)], f"{tool.name} recebe identidade por argumento"
@@ -131,7 +146,7 @@ async def test_resumo_da_loja_compoe_chamadas(adaptador, petstore):
 async def test_criar_pedido_idempotente(adaptador, petstore):
     args = {"pet_id": 1, "quantidade": 2, "idempotency_key": "pedido-teste-0001"}
     pedidos_antes = len(petstore.pedidos)
-    async with conectar(f"{adaptador}/loja/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
+    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
         primeiro = await cliente.call_tool("criar_pedido", args)
         repetido = await cliente.call_tool("criar_pedido", args)
         conflito = await cliente.call_tool("criar_pedido", {**args, "quantidade": 3})
@@ -148,7 +163,7 @@ async def test_criar_pedido_idempotente(adaptador, petstore):
 @pytest.mark.anyio
 async def test_criar_pedido_recusa_pet_indisponivel_ou_inexistente(adaptador, petstore):
     pedidos_antes = len(petstore.pedidos)
-    async with conectar(f"{adaptador}/loja/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
+    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
         vendido = await cliente.call_tool("criar_pedido", {"pet_id": 3, "quantidade": 1, "idempotency_key": "pet-vendido-01"})
         inexistente = await cliente.call_tool("criar_pedido", {"pet_id": 999, "quantidade": 1, "idempotency_key": "pet-sumido-01"})
     assert vendido.is_error is True and vendido.content[0].text.endswith("pet 3 não está disponível (sold)")
@@ -159,9 +174,9 @@ async def test_criar_pedido_recusa_pet_indisponivel_ou_inexistente(adaptador, pe
 @pytest.mark.anyio
 async def test_idempotencia_escopada_por_cliente(adaptador, petstore):
     args = {"pet_id": 2, "quantidade": 1, "idempotency_key": "chave-compartilhada"}
-    async with conectar(f"{adaptador}/loja/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
+    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
         do_user2 = await cliente.call_tool("criar_pedido", args)
-    async with conectar(f"{adaptador}/loja/mcp", _headers(emitir_token("outro", SEGREDO))) as cliente:
+    async with conectar(f"{adaptador}/loja_escrita/mcp", _headers(emitir_token("outro", SEGREDO))) as cliente:
         do_outro = await cliente.call_tool("criar_pedido", args)
     assert do_outro.structured_content["replay"] is False
     assert do_outro.structured_content["pedido_id"] != do_user2.structured_content["pedido_id"]

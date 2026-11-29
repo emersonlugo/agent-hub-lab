@@ -5,6 +5,9 @@ Conecta como MCP client em /mcp/ e verifica:
 - uma tool de nível 0 funciona contra a API pública;
 - meu_perfil funciona com token válido e falha com token inválido;
 - a key `lucy` não enxerga nem consegue chamar criar_pedido;
+- headers x-mcp-* forjados pelo cliente não chegam ao gateway (ingress);
+- uma key feita à mão só com os grupos de leitura não alcança escrita;
+- as keys do gateway batem com o plano (auditoria);
 - o adaptador não é alcançável de fora do compose.
 
 Uso: python -m scripts.smoke_test
@@ -18,9 +21,20 @@ import os
 import socket
 import sys
 
+import httpx
+
 from agent.conexao import conectar, headers_do_hub
 from domain_adapters.common.identity import emitir_token
 from scripts._comum import carregar_env, exigir, gateway_url, ler_key
+from scripts.auditar_keys import auditar_gateway
+
+# variantes que o LiteLLM aceita para sobrescrever a credencial do servidor (FINDINGS, item 8)
+HEADERS_FORJADOS = {
+    "x-mcp-loja-authorization": "Bearer forjado",
+    "x-mcp-auth": "Bearer forjado",
+    "x-mcp-leitura_loja-authorization": "Bearer forjado",
+}
+ALIAS_FEITA_A_MAO = "smoke-feita-a-mao"
 
 falhas: list[str] = []
 
@@ -37,7 +51,7 @@ def _texto(resultado) -> str:
 
 async def main() -> int:
     carregar_env()
-    exigir("IDENTITY_HMAC_SECRET")
+    exigir("IDENTITY_HMAC_SECRET", "LITELLM_MASTER_KEY")
     url = f"{gateway_url()}/mcp/"
     sub = os.environ.get("CUSTOMER_SUB", "user2")
     token_valido = emitir_token(sub, os.environ["IDENTITY_HMAC_SECRET"], ttl_segundos=600)
@@ -47,7 +61,7 @@ async def main() -> int:
         nomes = {t.name for t in (await hub.list_tools()).tools}
         esperadas = {
             "catalogo-listar_pets_por_status", "catalogo-buscar_pet_por_id", "catalogo-consultar_estoque",
-            "loja-resumo_da_loja", "loja-meu_perfil", "loja-criar_pedido",
+            "loja-resumo_da_loja", "loja-meu_perfil", "loja_escrita-criar_pedido",
         }
         verificar(esperadas <= nomes, "tools/list traz as tools dos dois domínios, prefixadas", f"recebido {sorted(nomes)}")
 
@@ -83,16 +97,56 @@ async def main() -> int:
 
     async with conectar(url, headers_do_hub(ler_key("lucy"), token_valido)) as lucy:
         nomes = {t.name for t in (await lucy.list_tools()).tools}
-        verificar("loja-criar_pedido" not in nomes, "lucy (só-leitura) não enxerga loja-criar_pedido", str(sorted(nomes)))
+        verificar("loja_escrita-criar_pedido" not in nomes, "lucy (só-leitura) não enxerga loja_escrita-criar_pedido", str(sorted(nomes)))
         verificar("loja-meu_perfil" in nomes, "lucy enxerga as tools de leitura da loja", str(sorted(nomes)))
         tentativa = await lucy.call_tool(
-            "loja-criar_pedido", {"pet_id": 1, "quantidade": 1, "idempotency_key": "smoke-lucy-0001"}
+            "loja_escrita-criar_pedido", {"pet_id": 1, "quantidade": 1, "idempotency_key": "smoke-lucy-0001"}
         )
         verificar(
             tentativa.is_error and "not allowed" in _texto(tentativa),
-            "lucy não consegue chamar loja-criar_pedido (barrada no gateway)",
+            "lucy não consegue chamar loja_escrita-criar_pedido (barrada no gateway)",
             _texto(tentativa)[:200],
         )
+
+    async with conectar(url, {**headers_do_hub(ler_key("assistente"), token_valido), **HEADERS_FORJADOS}) as hub:
+        perfil = await hub.call_tool("loja-meu_perfil", {})
+        verificar(
+            not perfil.is_error and "domain-adapters" not in _texto(perfil),
+            "headers x-mcp-* forjados não sobrescrevem a credencial do gateway (removidos no ingress)",
+            _texto(perfil)[:200],
+        )
+
+    admin = httpx.Client(
+        base_url=gateway_url(), headers={"Authorization": f"Bearer {os.environ['LITELLM_MASTER_KEY']}"}, timeout=30
+    )
+    try:
+        # simula um admin que cria a key pela UI só com os grupos, sem mcp_tool_permissions
+        criada = admin.post(
+            "/key/generate",
+            json={"key_alias": ALIAS_FEITA_A_MAO, "object_permission": {"mcp_access_groups": ["leitura_catalogo", "leitura_loja"]}},
+        )
+        criada.raise_for_status()
+        async with conectar(url, headers_do_hub(criada.json()["key"], token_valido)) as hub:
+            nomes = {t.name for t in (await hub.list_tools()).tools}
+            tentativa = await hub.call_tool(
+                "loja_escrita-criar_pedido", {"pet_id": 1, "quantidade": 1, "idempotency_key": "smoke-mao-0001"}
+            )
+        verificar(
+            not [n for n in nomes if n.startswith("loja_escrita-")] and "loja-meu_perfil" in nomes and tentativa.is_error,
+            "key feita à mão só com grupos de leitura não enxerga nem chama escrita",
+            f"{sorted(nomes)} / {_texto(tentativa)[:120]}",
+        )
+        divergencias, _ = auditar_gateway()
+        verificar(
+            any(ALIAS_FEITA_A_MAO in d for d in divergencias),
+            "auditoria aponta a key feita à mão como fora do plano",
+            str(divergencias),
+        )
+    finally:
+        admin.post("/key/delete", json={"key_aliases": [ALIAS_FEITA_A_MAO]})
+        admin.close()
+    divergencias, _ = auditar_gateway()
+    verificar(not divergencias, "auditoria: keys do gateway iguais ao plano", "; ".join(divergencias))
 
     with socket.socket() as s:
         s.settimeout(1)

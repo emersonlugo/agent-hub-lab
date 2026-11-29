@@ -3,6 +3,14 @@
 Entrada: catalog/domains/*.yaml (kind McpServer) e catalog/consumers/*.yaml (kind Consumer).
 Saída:   gateway/config.yaml   -> lido pelo LiteLLM (ninguém edita à mão)
          gateway/keys.plan.yaml -> permissões por consumidor, usado por scripts/bootstrap_keys.py
+         gateway/politica_de_tools.yaml -> leitura|escrita por tool prefixada, usado pelos agentes
+
+Privilégio mínimo em camadas:
+- cada domínio vira até dois servidores no gateway: <dominio> (só leitura) e
+  <dominio>_escrita (só escrita, apontando para spec.writeEndpoint);
+- access groups são capacidades (leitura_<dominio>, escrita_<dominio>), não consumidores:
+  uma key com só o grupo de leitura nunca enxerga uma tool de escrita;
+- mcp_tool_permissions continua restringindo tool a tool, por cima dos grupos.
 
 Uso: python -m catalog_tools.generate_gateway_config [--catalog catalog] [--out gateway] [--check]
 """
@@ -25,6 +33,10 @@ API_VERSION = "agenthub.stone/v1"
 NOME_DE_SERVIDOR = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 NOME_DE_TOOL = re.compile(r"^[a-z][a-z0-9_]*$")
 HEADER_DE_IDENTIDADE = "x-customer-token"
+SUFIXO_ESCRITA = "_escrita"
+# separador padrão do LiteLLM entre servidor e tool (MCP_TOOL_PREFIX_SEPARATOR)
+SEPARADOR_DE_PREFIXO = "-"
+ROTULO = {"read": "leitura", "write": "escrita"}
 CABECALHO = (
     "# ARQUIVO GERADO por catalog_tools/generate_gateway_config.py — NÃO EDITE.\n"
     "# Fonte da verdade: catalog/. Para mudar, edite os manifestos e rode `make generate`.\n"
@@ -44,6 +56,14 @@ class Dominio:
     descricao: str
     tools: dict[str, str]  # nome -> read|write
     manifesto: dict = field(repr=False)
+
+    def tools_de(self, acesso: str) -> list[str]:
+        return sorted(t for t, tipo in self.tools.items() if tipo == acesso)
+
+    def servidores(self) -> dict[str, str]:
+        """Servidores do gateway deste domínio: nome -> read|write (só os que têm tools)."""
+        nomes = {"read": self.nome, "write": self.nome + SUFIXO_ESCRITA}
+        return {nomes[a]: a for a in ("read", "write") if self.tools_de(a)}
 
 
 @dataclass
@@ -119,6 +139,14 @@ def _carregar_dominio(arquivo: Path, doc: dict, catalog: Path, erros: list[str])
                 tools[tool["name"]] = tool["access"]
         if not tools:
             erros.append(f"{onde}: nível 1 precisa listar spec.tools")
+        escrita = spec.get("writeEndpoint")
+        if "write" in tools.values():
+            if not str(escrita or "").startswith(("http://", "https://")) or escrita == spec.get("endpoint"):
+                erros.append(f"{onde}: tools de escrita exigem spec.writeEndpoint próprio (≠ spec.endpoint)")
+            if not NOME_DE_SERVIDOR.match(nome + SUFIXO_ESCRITA):
+                erros.append(f"{onde}: nome longo demais para o servidor {nome + SUFIXO_ESCRITA!r}")
+        elif escrita:
+            erros.append(f"{onde}: spec.writeEndpoint sem nenhuma tool de escrita")
     else:
         erros.append(f"{onde}: spec.level deve ser 0 ou 1")
 
@@ -154,14 +182,17 @@ def _carregar_consumidor(arquivo: Path, doc: dict, dominios: dict[str, Dominio],
     return Consumidor(nome=nome, dominios=acessos)
 
 
-def grupo_do_consumidor(nome: str) -> str:
-    # Access group também aparece em URL (/<grupo>/mcp) e em header (x-mcp-<grupo>-...),
-    # então nada de "-" no nome.
-    return "consumidor_" + nome.replace("-", "_")
+def grupo_de_acesso(dominio: str, acesso: str) -> str:
+    # Grupo = capacidade, não consumidor: incluir um consumidor não muda a config do gateway.
+    # O nome também aparece em URL (/<grupo>/mcp), então nada de "-"; e o prefixo evita
+    # colidir com o nome de um servidor (loja_escrita é servidor, escrita_loja é grupo).
+    return f"{ROTULO[acesso]}_{dominio}"
 
 
-def compilar(catalog: Path, catalog_no_container: str = "/catalog") -> tuple[dict, dict]:
-    """Valida o catálogo e devolve (config do gateway, plano de keys). Levanta CatalogoInvalido."""
+def compilar(catalog: Path, catalog_no_container: str = "/catalog") -> tuple[dict, dict, dict]:
+    """Valida o catálogo e devolve (config do gateway, plano de keys, política de tools).
+
+    Levanta CatalogoInvalido."""
     erros: list[str] = []
     dominios: dict[str, Dominio] = {}
     for arquivo, doc in _ler_manifestos(catalog / "domains", "McpServer", erros):
@@ -178,35 +209,42 @@ def compilar(catalog: Path, catalog_no_container: str = "/catalog") -> tuple[dic
             consumidores.append(consumidor)
     if not dominios:
         erros.append("nenhum domínio válido em catalog/domains")
+    derivados = {s for d in dominios.values() for s in d.servidores() if s != d.nome}
+    for colisao in sorted(derivados & set(dominios)):
+        erros.append(f"servidor {colisao!r} gerado por um domínio colide com outro domínio")
     if erros:
         raise CatalogoInvalido(erros)
 
     servidores: dict[str, dict] = {}
+    politica: dict[str, str] = {}
     for dominio in dominios.values():
         spec = dominio.manifesto["spec"]
-        grupos = sorted(grupo_do_consumidor(c.nome) for c in consumidores if dominio.nome in c.dominios)
-        servidor: dict = {"description": dominio.descricao}
-        if dominio.nivel == 0:
+        for nome_servidor, acesso in dominio.servidores().items():
+            descricao = f"Escritas do domínio {dominio.nome}. " * (acesso == "write") + dominio.descricao
+            servidor: dict = {"description": descricao}
+            if dominio.nivel == 0:
+                servidor |= {
+                    "url": spec["upstream"]["baseUrl"],
+                    "spec_path": f"{catalog_no_container}/{spec['upstream']['openapi']}",
+                    "auth_type": spec["auth"]["type"],
+                }
+            else:
+                servidor |= {
+                    "url": spec["endpoint"] if acesso == "read" else spec["writeEndpoint"],
+                    "transport": "http",
+                    "auth_type": "bearer_token",
+                    "auth_value": f"os.environ/{spec['auth']['secretEnv']}",
+                    # header de identidade do cliente, repassado do agente ao adaptador
+                    "extra_headers": [HEADER_DE_IDENTIDADE],
+                }
             servidor |= {
-                "url": spec["upstream"]["baseUrl"],
-                "spec_path": f"{catalog_no_container}/{spec['upstream']['openapi']}",
-                "auth_type": spec["auth"]["type"],
+                "allowed_tools": dominio.tools_de(acesso),
+                "access_groups": [grupo_de_acesso(dominio.nome, acesso)],
+                "allow_all_keys": False,
             }
-        else:
-            servidor |= {
-                "url": spec["endpoint"],
-                "transport": "http",
-                "auth_type": "bearer_token",
-                "auth_value": f"os.environ/{spec['auth']['secretEnv']}",
-                # header de identidade do cliente, repassado do agente ao adaptador
-                "extra_headers": [HEADER_DE_IDENTIDADE],
-            }
-        servidor |= {
-            "allowed_tools": sorted(dominio.tools),
-            "access_groups": grupos,
-            "allow_all_keys": False,
-        }
-        servidores[dominio.nome] = servidor
+            servidores[nome_servidor] = servidor
+            for tool in dominio.tools_de(acesso):
+                politica[f"{nome_servidor}{SEPARADOR_DE_PREFIXO}{tool}"] = ROTULO[acesso]
 
     config = {
         "general_settings": {
@@ -220,28 +258,43 @@ def compilar(catalog: Path, catalog_no_container: str = "/catalog") -> tuple[dic
 
     plano: dict = {"consumidores": {}}
     for consumidor in sorted(consumidores, key=lambda c: c.nome):
-        # access: read -> só tools de leitura; access: write -> todas as tools do domínio
-        tools_por_servidor = {
-            nome: sorted(t for t, tipo in dominios[nome].tools.items() if tipo == "read" or concedido == "write")
-            for nome, concedido in sorted(consumidor.dominios.items())
-        }
-        # Formato confirmado no spike (docs/FINDINGS.md, item 3), enviado como está para
-        # /key/generate: o access group dá os servidores; mcp_tool_permissions, com nomes de
-        # tool SEM prefixo, restringe as tools. Só o grupo liberaria todas as tools.
+        # access: read -> só o servidor de leitura; access: write -> leitura e escrita
+        grupos: list[str] = []
+        tools_por_servidor: dict[str, list[str]] = {}
+        for nome, concedido in sorted(consumidor.dominios.items()):
+            for nome_servidor, acesso in dominios[nome].servidores().items():
+                if acesso == "read" or concedido == "write":
+                    grupos.append(grupo_de_acesso(nome, acesso))
+                    tools_por_servidor[nome_servidor] = dominios[nome].tools_de(acesso)
+        # Formato confirmado no spike (docs/FINDINGS.md, itens 3 e 8), enviado como está para
+        # /key/generate: os grupos dão os servidores; mcp_tool_permissions, com nomes de tool
+        # SEM prefixo, restringe as tools dentro deles (defesa em profundidade).
         plano["consumidores"][consumidor.nome] = {
             "key_alias": consumidor.nome,
-            "servidores": sorted(consumidor.dominios),
+            "servidores": sorted(tools_por_servidor),
             "object_permission": {
-                "mcp_access_groups": [grupo_do_consumidor(consumidor.nome)],
-                "mcp_tool_permissions": tools_por_servidor,
+                "mcp_access_groups": sorted(grupos),
+                "mcp_tool_permissions": dict(sorted(tools_por_servidor.items())),
             },
         }
-    return config, plano
+    politica_de_tools = {"separador": SEPARADOR_DE_PREFIXO, "tools": dict(sorted(politica.items()))}
+    return config, plano, politica_de_tools
 
 
-def renderizar(config: dict, plano: dict) -> dict[str, str]:
+CABECALHO_POLITICA = (
+    "# Classificação de cada tool exposta pelo hub, pelo nome prefixado que o agente vê.\n"
+    "# Serve para tools sem anotação MCP (o nível 0 do LiteLLM não gera readOnlyHint):\n"
+    "# leitura roda direto; escrita, ou tool fora desta lista, pede confirmação.\n"
+)
+
+
+def renderizar(config: dict, plano: dict, politica: dict) -> dict[str, str]:
     dump = lambda d: yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=100)  # noqa: E731
-    return {"config.yaml": CABECALHO + dump(config), "keys.plan.yaml": CABECALHO + dump(plano)}
+    return {
+        "config.yaml": CABECALHO + dump(config),
+        "keys.plan.yaml": CABECALHO + dump(plano),
+        "politica_de_tools.yaml": CABECALHO + CABECALHO_POLITICA + dump(politica),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

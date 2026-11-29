@@ -1,4 +1,4 @@
-"""App Starlette dos adaptadores de domínio: um mount /<dominio>/mcp por domínio.
+"""App Starlette dos adaptadores de domínio: um mount /<servidor>/mcp por servidor MCP.
 
 Monólito modular: cada domínio vive na sua pasta e só compartilha `common/`.
 Só o gateway alcança este serviço (sem porta publicada no compose) e, mesmo
@@ -23,7 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from domain_adapters.common.idempotency import Idempotencia
 from domain_adapters.common.upstream import Upstream
-from domain_adapters.loja.server import criar_servidor_loja
+from domain_adapters.loja.server import criar_servidor_loja, criar_servidor_loja_escrita
 
 ROTAS_PUBLICAS = {"/healthz"}
 
@@ -76,8 +76,10 @@ class AutenticacaoDeServico:
 
 def criar_app(config: Config, petstore_transport: httpx.AsyncBaseTransport | None = None) -> ASGIApp:
     upstream = Upstream(config.petstore_base_url, transport=petstore_transport)
+    # chave = nome do servidor no gateway; leitura e escrita em endpoints separados
     dominios: dict[str, MCPServer] = {
-        "loja": criar_servidor_loja(upstream, config.identity_secret, Idempotencia()),
+        "loja": criar_servidor_loja(upstream, config.identity_secret),
+        "loja_escrita": criar_servidor_loja_escrita(upstream, config.identity_secret, Idempotencia()),
     }
     seguranca = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,

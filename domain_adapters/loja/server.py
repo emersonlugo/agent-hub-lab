@@ -3,6 +3,10 @@
 - identidade do cliente vinda do token assinado (nunca de argumento);
 - composição de chamadas (resumo_da_loja);
 - escrita idempotente escopada por cliente (criar_pedido).
+
+Leitura e escrita são dois servidores MCP, em endpoints separados (/loja/mcp e
+/loja_escrita/mcp). O servidor de leitura do gateway aponta só para o primeiro:
+nem um erro de configuração no gateway faz uma key de leitura alcançar uma escrita.
 """
 
 from __future__ import annotations
@@ -28,14 +32,15 @@ def _id_do_pedido(cliente: str, chave: str) -> int:
     return int.from_bytes(hashlib.sha256(f"{cliente}:{chave}".encode()).digest()[:4], "big") % 2_000_000_000 + 1
 
 
-def criar_servidor_loja(upstream: Upstream, segredo_identidade: str, idempotencia: Idempotencia) -> MCPServer:
-    mcp = MCPServer(
-        "loja",
-        instructions=(
-            "Ferramentas da loja para o cliente autenticado pelo header x-customer-token. "
-            "O cliente nunca é informado por argumento."
-        ),
-    )
+INSTRUCOES = (
+    "Ferramentas da loja para o cliente autenticado pelo header x-customer-token. "
+    "O cliente nunca é informado por argumento."
+)
+
+
+def criar_servidor_loja(upstream: Upstream, segredo_identidade: str) -> MCPServer:
+    """Só leitura: resumo_da_loja, meu_perfil e o prompt de atendimento."""
+    mcp = MCPServer("loja", instructions=INSTRUCOES)
 
     @mcp.tool(
         title="Resumo da loja",
@@ -75,6 +80,26 @@ def criar_servidor_loja(upstream: Upstream, segredo_identidade: str, idempotenci
         nome = " ".join(p for p in (usuario.get("firstName"), usuario.get("lastName")) if p)
         # allow-list explícita: senha, e-mail e telefone nunca saem daqui
         return {"usuario": usuario.get("username"), "nome": nome or None, "situacao": usuario.get("userStatus")}
+
+    @mcp.prompt(
+        name="atendimento_loja",
+        description="Roteiro para um agente atender o cliente da loja usando as tools deste domínio.",
+    )
+    def atendimento_loja(objetivo: str = "tirar dúvidas sobre a loja") -> str:
+        return (
+            f"Você atende um cliente da loja. Objetivo: {objetivo}.\n"
+            "1. Use meu_perfil para saber com quem está falando; nunca peça o usuário ao cliente.\n"
+            "2. Use resumo_da_loja para estoque e pets disponíveis.\n"
+            "3. Se você tiver a tool criar_pedido (servidor loja_escrita), confirme pet e quantidade "
+            "com o cliente antes e gere uma idempotency_key nova."
+        )
+
+    return mcp
+
+
+def criar_servidor_loja_escrita(upstream: Upstream, segredo_identidade: str, idempotencia: Idempotencia) -> MCPServer:
+    """Só escrita: criar_pedido. Exposto num endpoint próprio, para consumidores com access: write."""
+    mcp = MCPServer("loja_escrita", instructions=INSTRUCOES)
 
     @mcp.tool(
         title="Criar pedido",
@@ -136,17 +161,5 @@ def criar_servidor_loja(upstream: Upstream, segredo_identidade: str, idempotenci
         except ConflitoDeIdempotencia:
             raise ToolError("idempotency_key já usada com outros argumentos; gere uma nova chave") from None
         return {**resultado, "replay": replay}
-
-    @mcp.prompt(
-        name="atendimento_loja",
-        description="Roteiro para um agente atender o cliente da loja usando as tools deste domínio.",
-    )
-    def atendimento_loja(objetivo: str = "tirar dúvidas sobre a loja") -> str:
-        return (
-            f"Você atende um cliente da loja. Objetivo: {objetivo}.\n"
-            "1. Use meu_perfil para saber com quem está falando; nunca peça o usuário ao cliente.\n"
-            "2. Use resumo_da_loja para estoque e pets disponíveis.\n"
-            "3. Antes de criar_pedido, confirme pet e quantidade com o cliente e gere uma idempotency_key nova."
-        )
 
     return mcp
