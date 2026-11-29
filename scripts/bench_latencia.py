@@ -1,0 +1,73 @@
+"""Latência do hop do gateway: tools/call direto no adaptador vs via gateway.
+
+Roda DENTRO da rede do compose (`make bench`), para não medir a rede do host.
+Dois cenários:
+- sem_upstream: loja-meu_perfil com token de cliente inválido. O adaptador
+  responde sem chamar a Petstore, então a diferença isola o custo do gateway.
+- com_upstream: loja-resumo_da_loja com token válido (2 chamadas à Petstore),
+  para ter a ordem de grandeza do hop frente ao tempo real de uma tool.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import statistics
+import sys
+import time
+
+from agent.conexao import conectar, headers_do_hub
+from domain_adapters.common.identity import emitir_token
+
+ADAPTADOR = os.environ.get("ADAPTER_URL", "http://domain-adapters:8000/loja/mcp")
+GATEWAY = os.environ.get("GATEWAY_MCP_URL", "http://mcp-gateway:4000/mcp/")
+
+
+def _percentil(amostras: list[float], p: float) -> float:
+    ordenadas = sorted(amostras)
+    return ordenadas[min(len(ordenadas) - 1, round(p / 100 * (len(ordenadas) - 1)))]
+
+
+async def medir(url: str, headers: dict[str, str], tool: str, args: dict, n: int, aquecimento: int = 5) -> list[float]:
+    async with conectar(url, headers) as cliente:
+        await cliente.list_tools()
+        for _ in range(aquecimento):
+            await cliente.call_tool(tool, args)
+        tempos = []
+        for _ in range(n):
+            inicio = time.perf_counter()
+            await cliente.call_tool(tool, args)
+            tempos.append((time.perf_counter() - inicio) * 1000)
+    return tempos
+
+
+async def main() -> int:
+    segredo = os.environ["IDENTITY_HMAC_SECRET"]
+    servico = {"authorization": f"Bearer {os.environ['ADAPTERS_SERVICE_TOKEN']}"}
+    key = os.environ["GATEWAY_KEY"]
+    sub = os.environ.get("CUSTOMER_SUB", "user2")
+    invalido, valido = "token-invalido", emitir_token(sub, segredo, ttl_segundos=3600)
+    n_rapido, n_real = int(os.environ.get("BENCH_N", "200")), int(os.environ.get("BENCH_N_REAL", "30"))
+
+    cenarios = [
+        ("sem_upstream", "meu_perfil", {}, invalido, n_rapido),
+        ("com_upstream", "resumo_da_loja", {"limite": 3}, valido, n_real),
+    ]
+    print(f"{'cenário':<14} {'caminho':<9} {'n':>4} {'p50 ms':>8} {'p95 ms':>8} {'média':>8}")
+    for nome, tool, args, token, n in cenarios:
+        direto = await medir(ADAPTADOR, {**servico, "x-customer-token": token}, tool, args, n)
+        via_gw = await medir(GATEWAY, headers_do_hub(key, token), f"loja-{tool}", args, n)
+        for rotulo, tempos in (("direto", direto), ("gateway", via_gw)):
+            print(
+                f"{nome:<14} {rotulo:<9} {n:>4} {_percentil(tempos, 50):>8.1f} "
+                f"{_percentil(tempos, 95):>8.1f} {statistics.fmean(tempos):>8.1f}"
+            )
+        print(
+            f"{nome:<14} {'hop':<9} {'':>4} {_percentil(via_gw, 50) - _percentil(direto, 50):>+8.1f} "
+            f"{_percentil(via_gw, 95) - _percentil(direto, 95):>+8.1f}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

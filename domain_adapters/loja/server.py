@@ -74,7 +74,7 @@ def criar_servidor_loja(upstream: Upstream, segredo_identidade: str, idempotenci
             raise ToolError("cadastro do cliente não encontrado") from None
         nome = " ".join(p for p in (usuario.get("firstName"), usuario.get("lastName")) if p)
         # allow-list explícita: senha, e-mail e telefone nunca saem daqui
-        return {"usuario": usuario.get("username"), "nome": nome, "situacao": usuario.get("userStatus")}
+        return {"usuario": usuario.get("username"), "nome": nome or None, "situacao": usuario.get("userStatus")}
 
     @mcp.tool(
         title="Criar pedido",
@@ -127,5 +127,17 @@ def criar_servidor_loja(upstream: Upstream, segredo_identidade: str, idempotenci
         except ConflitoDeIdempotencia:
             raise ToolError("idempotency_key já usada com outros argumentos; gere uma nova chave") from None
         return {**resultado, "replay": replay}
+
+    @mcp.prompt(
+        name="atendimento_loja",
+        description="Roteiro para um agente atender o cliente da loja usando as tools deste domínio.",
+    )
+    def atendimento_loja(objetivo: str = "tirar dúvidas sobre a loja") -> str:
+        return (
+            f"Você atende um cliente da loja. Objetivo: {objetivo}.\n"
+            "1. Use meu_perfil para saber com quem está falando; nunca peça o usuário ao cliente.\n"
+            "2. Use resumo_da_loja para estoque e pets disponíveis.\n"
+            "3. Antes de criar_pedido, confirme pet e quantidade com o cliente e gere uma idempotency_key nova."
+        )
 
     return mcp

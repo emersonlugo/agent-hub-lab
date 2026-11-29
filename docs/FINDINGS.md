@@ -98,4 +98,116 @@ Fonte: [Claude Code MCP](https://code.claude.com/docs/en/mcp).
 
 ## 6. Checklist do spike
 
-_A verificar no container._
+Todos os testes abaixo rodaram em 2026-11-29 contra `ghcr.io/berriai/litellm:v1.110.4`
+no compose deste repositório, com cliente `mcp==2.3.0`. Os scripts de evidência estão em
+`scripts/smoke_test.py` e `scripts/bench_latencia.py`; os experimentos pontuais estão
+descritos abaixo com o resultado observado.
+
+### 1. O `operationId` vira o nome da tool? Só as operações da spec curada entram?
+
+- **Doc:** "Each operation's `operationId` becomes the tool name" e "LiteLLM will fetch
+  the spec and load all endpoints as tools".
+- **Container:** **sim e sim.** `tools/list` em `/mcp/` devolveu exatamente
+  `catalogo-listar_pets_por_status`, `catalogo-buscar_pet_por_id` e
+  `catalogo-consultar_estoque`. Para contraste, um gateway temporário com a spec
+  **original** carregou **19** tools, inclusive escritas e `/user` (`original-addpet`,
+  `original-deleteuser`, `original-getuserbyname`...). Os nomes foram para **minúsculas**
+  (`getPetById` → `getpetbyid`), conforme `sanitize_openapi_tool_name`. Conclusão: a
+  curadoria tem de estar no arquivo; o gerador ainda põe `allowed_tools` como segunda camada.
+- **Surpresa:** a descrição da tool é `summary` quando ele existe; `description` só
+  entra sem `summary` (`openapi_to_mcp_generator.py`:
+  `operation.get("summary", operation.get("description", ...))`). Antes da correção, o
+  LLM recebia "Lista pets por situação". **Contorno:** o lint proíbe `summary`.
+- **Limitação:** tools geradas de OpenAPI saem **sem `annotations`** (o registro local de
+  tools não aceita o campo). Ver item "Limitações" no README.
+
+### 2. `extra_headers` repassa `x-customer-token`? Aos servidores por URL e aos de `spec_path`?
+
+- **Doc:** `extra_headers` é a lista de headers do cliente que o LiteLLM repassa; a doc de
+  OpenAPI não fala de headers.
+- **Container, servidor por URL (`loja`):** **sim.** `loja-meu_perfil` com token válido
+  devolveu o perfil de `user2`; com token falso, "cliente não autenticado" (smoke test).
+- **Container, `spec_path`:** **sim.** Gateway temporário com servidor `eco` (spec_path
+  apontando para um servidor que devolve os headers recebidos) e `extra_headers:
+  [x-customer-token]`. O upstream recebeu `x-customer-token`; **não** recebeu
+  `x-litellm-api-key` nem um header fora da lista (`x-outro-header`). Headers que chegaram:
+  `accept, accept-encoding, connection, host, user-agent, x-customer-token`.
+- **Também funciona:** o cliente enviar `x-mcp-<servidor>-<header>`
+  (`x-mcp-eco-x-customer-token: ...` chegou como `x-customer-token`). Por isso o nível 0
+  não declara `extra_headers` (não repassamos identidade a quem não precisa), mas um
+  cliente ainda consegue empurrar headers próprios via `x-mcp-<servidor>-*`.
+- **Achado de segurança:** `x-mcp-loja-authorization: Bearer falso` enviado pelo cliente
+  **substitui** o `auth_value` do servidor. O adaptador recusou (401), porque o cliente
+  não conhece o token de serviço, então não há escalada. Mas a mensagem de erro devolvida
+  ao cliente expõe a URL interna (`http://domain-adapters:8000/loja/mcp`). Ver
+  "Limitações" no README.
+- `auth_value: os.environ/ADAPTERS_SERVICE_TOKEN` é resolvido pelo LiteLLM: o segredo
+  não fica no arquivo gerado.
+
+### 3. Formato das permissões de MCP por key
+
+- **Doc:** `object_permission: {mcp_servers, mcp_access_groups, mcp_tool_permissions}`.
+- **Container** (keys criadas via `/key/generate` e testadas com `tools/list` e `tools/call`):
+
+| Variante de `object_permission` | `tools/list` em `/mcp/` | `loja-criar_pedido` |
+|---|---|---|
+| `mcp_servers: [catalogo, loja]` + `mcp_tool_permissions: {loja: [resumo_da_loja, meu_perfil]}` | catálogo + 2 da loja | bloqueada: "Tool 'criar_pedido' is not allowed for your key/team on server 'loja'" |
+| `mcp_access_groups: [consumidor_lucy]` + mesmas tools | catálogo + 2 da loja | bloqueada (mesma mensagem) |
+| `mcp_servers` + tools **com prefixo** (`loja-meu_perfil`) | **só o catálogo** (a loja some inteira) | bloqueada |
+| só `mcp_servers: [catalogo]` | só o catálogo | "User not allowed to call this tool." |
+| só `mcp_access_groups: [consumidor_lucy]` | **todas**, inclusive `criar_pedido` | liberada no gateway |
+| sem `object_permission` | **HTTP 403** "The key has no MCP servers granted..." (efeito de `require_key_mcp_access_defined: true`) | — |
+
+- **Formato adotado** (`gateway/keys.plan.yaml` → `scripts/bootstrap_keys.py`):
+  `mcp_access_groups: [consumidor_<nome>]` + `mcp_tool_permissions` com **nomes sem
+  prefixo**. O access group liga a key aos servidores declarados no catálogo; a lista de
+  tools é o que tira a escrita de quem é só-leitura. Nome com prefixo não dá erro: zera as
+  tools do servidor em silêncio. O gerador tem teste para isso.
+
+### 4. O gateway repassa `prompts/get`?
+
+- **Doc:** lista Prompts como operação suportada.
+- **Container:** **sim.** O adaptador expõe o prompt `atendimento_loja`; via gateway,
+  `prompts/list` devolveu `loja-atendimento_loja` (prefixado), tanto em `/mcp/` quanto em
+  `/loja/mcp`, e `prompts/get` com o argumento `objetivo` devolveu o texto renderizado.
+  Observação: o texto do prompt cita as tools sem prefixo (`meu_perfil`); o agente as vê
+  como `loja-meu_perfil`.
+
+### 5. Formato do prefixo em `/mcp/` e em `/{server}/mcp`
+
+- **Doc:** `<servidor>-<tool>` (separador `MCP_TOOL_PREFIX_SEPARATOR`, padrão `-`).
+- **Container:** o prefixo é **sempre** `<servidor>-<tool>`, inclusive quando o endpoint já
+  escolhe um único servidor:
+
+| Endpoint | Tools (key `assistente`) |
+|---|---|
+| `/mcp/` | `catalogo-*` (3) + `loja-*` (3) |
+| `/catalogo/mcp` | `catalogo-buscar_pet_por_id`, `catalogo-consultar_estoque`, `catalogo-listar_pets_por_status` |
+| `/loja/mcp` | `loja-criar_pedido`, `loja-meu_perfil`, `loja-resumo_da_loja` |
+| `/catalogo,loja/mcp` | as 6 |
+| `/consumidor_assistente/mcp` (access group) | as 6 |
+| `/mcp/catalogo` | as 3 do catálogo (também funciona) |
+
+### 6. Latência do hop do gateway
+
+`make bench`: cliente MCP rodando **dentro da rede do compose** (imagem do adaptador),
+sessão aberta e aquecida (5 chamadas), depois N chamadas sequenciais de `tools/call`.
+Máquina: Docker Desktop no macOS (x86_64, 12 CPUs, 8 GB para a VM).
+
+| Cenário | Caminho | n | p50 (ms) | p95 (ms) |
+|---|---|---|---|---|
+| sem upstream (`meu_perfil` com token inválido; o adaptador responde sem ir à Petstore) | direto no adaptador | 200 | 2,5 | 3,6 |
+| | via gateway | 200 | 80,6 | 105,8 |
+| | **hop** | | **+78,2** | **+102,2** |
+| com upstream (`resumo_da_loja`, 2 chamadas à Petstore) | direto | 30 | 301,7 | 427,1 |
+| | via gateway | 30 | 388,3 | 433,5 |
+| | hop | | +86,6 | +6,4 (ruído da Petstore) |
+
+- O cenário sem upstream isola o custo do gateway: **~80 ms no p50 e ~100 ms no p95 por
+  `tools/call`**.
+- Não é reabertura de sessão com o upstream: contando as requisições no adaptador,
+  10 `tools/call` via gateway geraram 12 POSTs em `/loja/mcp`. O custo está no próprio
+  gateway (autenticação da key, resolução de permissões, logging).
+- Para tools que já chamam APIs reais (centenas de ms), o hop pesa ~20-25%; para tools
+  rápidas, domina. Não tentamos tunar (cache, workers, logging); isso fica como próximo
+  passo.

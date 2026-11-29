@@ -36,7 +36,7 @@ claude-code: env
 
 # latência de tools/call direto no adaptador vs via gateway, de dentro da rede do compose
 bench: env
-	docker compose run --rm --no-deps \
+	docker compose run --rm --no-deps --build \
 		-e GATEWAY_KEY="$$(cat .keys/assistente.key)" \
 		domain-adapters python -m scripts.bench_latencia
 

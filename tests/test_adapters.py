@@ -77,6 +77,15 @@ async def test_tools_nao_recebem_identidade_por_argumento(adaptador):
 
 
 @pytest.mark.anyio
+async def test_prompt_de_atendimento(adaptador):
+    async with conectar(f"{adaptador}/loja/mcp", _headers()) as cliente:
+        prompts = (await cliente.list_prompts()).prompts
+        resultado = await cliente.get_prompt("atendimento_loja", {"objetivo": "comprar um gato"})
+    assert [p.name for p in prompts] == ["atendimento_loja"]
+    assert "comprar um gato" in resultado.messages[0].content.text
+
+
+@pytest.mark.anyio
 async def test_meu_perfil_nao_vaza_campos(adaptador):
     async with conectar(f"{adaptador}/loja/mcp", _headers(emitir_token("user2", SEGREDO))) as cliente:
         resultado = await cliente.call_tool("meu_perfil", {})
