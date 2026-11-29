@@ -139,7 +139,8 @@ Para remover: `claude mcp remove agent-hub -s user`.
 ## Agente de exemplo
 
 `agent/assistente.py` é um MCP client mais um loop com qualquer LLM compatível com OpenAI.
-Preencha `LLM_BASE_URL`, `LLM_API_KEY` e `LLM_MODEL` no `.env` e rode:
+Preencha `LLM_BASE_URL`, `LLM_API_KEY` e `LLM_MODEL` no `.env` (validado com a Groq:
+`https://api.groq.com/openai/v1` e `openai/gpt-oss-120b`) e rode:
 
 ```bash
 .venv/bin/python -m agent.assistente "quantos pets estão vendidos?"
@@ -234,7 +235,9 @@ Todas estão medidas ou reproduzidas no container; os detalhes estão em `docs/F
 9. **O gateway só lê a config na partida.** `make up` reinicia o gateway depois de gerar.
 10. **O prompt `loja-atendimento_loja` cita tools sem prefixo** (`meu_perfil`); o agente as vê
     como `loja-meu_perfil`.
-11. **O agente de exemplo não foi testado com um LLM real** neste ambiente, porque não havia
-    `LLM_API_KEY`. O loop está coberto por testes com LLM roteirizado.
+11. **O agente foi validado com um único LLM real** (Groq, `openai/gpt-oss-120b`). Com esse
+    modelo, a política conservadora pesa: para contar pets, ele prefere as tools de nível 0
+    (`catalogo-*`, sem anotação), que pedem confirmação. Em tools sem parâmetros, ele às vezes
+    manda argumentos espúrios (`{"": {}}`), que o adaptador ignora.
 12. **Mac Intel:** o `cryptography>=49` não publica wheel para macOS x86_64. O `pyproject.toml`
     restringe a versão `<49` só nessa plataforma.

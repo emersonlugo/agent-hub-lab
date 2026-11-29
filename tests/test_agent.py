@@ -106,6 +106,22 @@ async def test_tool_sem_anotacao_tambem_exige_confirmacao():
 
 
 @pytest.mark.anyio
+async def test_erro_da_tool_nao_e_confundido_com_negacao():
+    hub = HubFalso()
+
+    async def falhar(name, arguments=None):
+        hub.chamadas.append(name)
+        return CallToolResult(content=[TextContent(type="text", text="origem respondeu 500")], is_error=True)
+
+    hub.call_tool = falhar
+    llm = LLMRoteirizado([_chamada("loja-resumo_da_loja"), RespostaDoLLM("A loja está indisponível.")])
+    resposta = await responder("quantos?", hub, llm)
+    execucao = resposta.execucoes[0]
+    assert hub.chamadas == ["loja-resumo_da_loja"]
+    assert execucao.executada is False and execucao.erro is True
+
+
+@pytest.mark.anyio
 async def test_orcamento_de_passos():
     llm = LLMRoteirizado([_chamada("loja-resumo_da_loja")] * 3)
     resposta = await responder("loop", HubFalso(), llm, max_passos=3)

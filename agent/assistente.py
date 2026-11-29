@@ -59,6 +59,7 @@ class Execucao:
     argumentos: dict[str, Any]
     executada: bool
     resultado: str
+    erro: bool = False  # chegou ao hub, mas a tool devolveu is_error (≠ negada pelo usuário)
 
 
 @dataclass
@@ -145,14 +146,16 @@ async def responder(
         })
         for chamada in saida.chamadas:
             tool = tools.get(chamada.nome)
+            erro = False
             if tool is None:
                 conteudo, executada = f"tool {chamada.nome!r} não existe", False
             elif exige_confirmacao(tool) and not await confirmar(chamada.nome, chamada.argumentos):
                 conteudo, executada = "execução não autorizada: o usuário não confirmou esta ação", False
             else:
                 resultado = await hub.call_tool(chamada.nome, chamada.argumentos)
-                conteudo, executada = _texto_do_resultado(resultado), not getattr(resultado, "is_error", False)
-            execucoes.append(Execucao(chamada.nome, chamada.argumentos, executada, conteudo))
+                erro = bool(getattr(resultado, "is_error", False))
+                conteudo, executada = _texto_do_resultado(resultado), not erro
+            execucoes.append(Execucao(chamada.nome, chamada.argumentos, executada, conteudo, erro))
             mensagens.append({"role": "tool", "tool_call_id": chamada.id, "content": conteudo})
 
     alertas.append(f"orçamento de {max_passos} passos esgotado antes de uma resposta final")
@@ -210,7 +213,8 @@ async def _main(argv: list[str] | None = None) -> int:
         resposta = await responder(args.pergunta, hub, llm, confirmar_no_terminal, args.max_passos)
     print(resposta.texto)
     for execucao in resposta.execucoes:
-        print(f"  [{'executada' if execucao.executada else 'NÃO executada'}] {execucao.nome} {execucao.argumentos}")
+        situacao = "executada" if execucao.executada else "ERRO na tool" if execucao.erro else "NÃO executada"
+        print(f"  [{situacao}] {execucao.nome} {execucao.argumentos}")
     for alerta in resposta.alertas:
         print(f"  ALERTA: {alerta}")
     return 0
